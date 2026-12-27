@@ -16,7 +16,7 @@
 
 ## Step 1: Repository & Infrastructure Status
 - [x] Verified GitHub SSH authentication as `lawsford` (`ssh -T git@github.com`)
-- [x] Cloned `git@github.com:lawsford/echelon.git` (default branch: `master`) into `C:\Users\muas271959\.gemini\antigravity\scratch\echelon`
+- [x] Cloned `git@github.com:lawsford/echelon.git` (default branch: `master`) into `C:\repo\lawsford\echelon`
 - [x] Wrote strictly agent-only root [`README.md`](../README.md) and `.gitignore`
 - [x] Populated `.knowledge/` memory files (`README.md`, `01`–`04`)
 - [x] Committed and pushed initial setup to `origin/master`
