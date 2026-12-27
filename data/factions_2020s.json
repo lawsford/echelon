@@ -1,0 +1,30 @@
+{
+  "schemaVersion": "0.1.0",
+  "era": "2020s",
+  "factions": [
+    {
+      "id": "Valdoria",
+      "name": "Republic of Valdoria",
+      "code": "VLD",
+      "doctrine": "NATO Combined Arms (2020s)",
+      "referenceEquipment": {
+        "mbt": { "class": "Leopard 2A7-class", "lengthMeters": 7.9, "widthMeters": 3.7, "maxRangeMeters": 4000 },
+        "ifv": { "class": "CV9035-class", "lengthMeters": 6.6, "widthMeters": 3.2, "maxRangeMeters": 2500 },
+        "spg": { "class": "PzH 2000-class", "lengthMeters": 8.8, "widthMeters": 3.5, "maxRangeMeters": 40000 },
+        "infantrySquad": { "class": "Mechanized Rifle Squad (ATGM + Drone Recon)", "strength": 9 }
+      }
+    },
+    {
+      "id": "Korsenia",
+      "name": "Korsenian Federation",
+      "code": "KRS",
+      "doctrine": "Modernized Mechanized Artillery-Centric (2020s)",
+      "referenceEquipment": {
+        "mbt": { "class": "T-90M-class", "lengthMeters": 7.6, "widthMeters": 3.7, "maxRangeMeters": 4000 },
+        "ifv": { "class": "BMP-3M-class", "lengthMeters": 6.7, "widthMeters": 3.2, "maxRangeMeters": 2500 },
+        "spg": { "class": "2S19M2-class", "lengthMeters": 8.9, "widthMeters": 3.4, "maxRangeMeters": 36000 },
+        "infantrySquad": { "class": "Motor Rifle Squad (RPG + FPV Support)", "strength": 8 }
+      }
+    }
+  ]
+}

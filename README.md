@@ -23,9 +23,9 @@ Before proposing architecture, writing code, or generating assets, every fresh a
    - All game systems, scenes, cameras, meshes, shaders, and UI layouts must be **code-first** (C# / `.gdshader` / minimal plain-text `.tscn` entry point only).
    - Never rely on manual mouse clicks inside the Godot Editor to wire signals, place entities, or configure imports. Everything must be reproducible from CLI (`dotnet`, `godot`, `python`, `blender`).
 2. **Hard Split Between Simulation (`Echelon.Core`) and Renderer (`Echelon.Godot`)**:
-   - `src/Echelon.Core` *(planned)*: Pure `.NET 8` C# library with **zero Godot dependencies**. Owns 64-bit world coordinates (`double` meters), quadtree/chunk data, procedural map generation, Order of Battle (OOB) hierarchy, 2020s unit/country JSON schemas, and simulation state.
-   - `src/Echelon.Godot` *(planned)*: Thin Orthographic 3D presentation & input shell (`Camera3D` orthogonal, `MultiMeshInstance3D`, shaders, NATO APP-6 overlays, audio playback).
-   - `tests/Echelon.Core.Tests` *(planned)*: Fast, deterministic `dotnet test` suite (<2s execution) verifying math, precision, chunk determinism, OOB aggregation, and performance budgets.
+   - `src/Echelon.Core`: Pure `.NET 10` C# library with **zero Godot dependencies**. Owns 64-bit world coordinates (`double` meters), quadtree/chunk data, procedural map generation, Order of Battle (OOB) hierarchy, 2020s unit/country JSON schemas, and simulation state.
+   - `src/Echelon.Godot`: Thin Orthographic 3D presentation & input shell (`Camera3D` orthogonal, `MultiMeshInstance3D`, shaders, NATO APP-6 overlays, audio playback).
+   - `tests/Echelon.Core.Tests`: Fast, deterministic `dotnet test` suite (<2s execution) verifying math, precision, chunk determinism, OOB aggregation, and performance budgets.
 3. **Self-Verification Before Reporting Done**:
    - **Logic/Simulation changes**: Must compile cleanly (`dotnet build`) with zero errors and pass all tests (`dotnet test`).
    - **Visual/Rendering/Asset changes**: Must be verified via an automated screenshot/contact-sheet capture harness (inspecting rendered PNGs of Levels A–E via multimodal vision tools) rather than asking the human to inspect raw code.
@@ -38,21 +38,28 @@ Before proposing architecture, writing code, or generating assets, every fresh a
 
 ---
 
-## 3. Target Repository Layout *(Scaffolded in Step 2)*
+## 3. Repository Layout & Verification Commands
 
 ```text
 echelon/
 ├── README.md                    # This file (AI Agent Operating Manual)
+├── Echelon.sln                  # Solution covering Core, Core.Tests, and Godot client
 ├── .knowledge/                  # Cross-agent, cross-LLM persistent memory & specs
-├── data/                        # Real-world-based 2020s unit/country/OOB JSON/YAML tables
-├── assets/                      # Game-ready generated assets (.glb, .svg, .png, .ogg)
-├── tools/                       # Headless Blender/Python asset generators, audio DSP, QA validators
+├── tools/
+│   ├── verify_poc.ps1           # Full agent QA: dotnet test + Godot build + Levels A-E PNG capture
+│   └── launch_poc.ps1           # Launches interactive Orthographic 3D POC window
 ├── src/
-│   ├── Echelon.Core/            # Pure C# .NET 8 simulation, 64-bit world, chunking, OOB
-│   └── Echelon.Godot/           # Thin Godot 4 .NET Orthographic 3D client & visual harness
+│   ├── Echelon.Core/            # Pure C# .NET 10 simulation, 64-bit world, chunking, OOB
+│   └── Echelon.Godot/           # Thin Godot 4.8 .NET Orthographic 3D client & visual harness
 └── tests/
-    └── Echelon.Core.Tests/      # Deterministic headless unit & benchmark tests
+    └── Echelon.Core.Tests/      # Deterministic headless unit & performance tests
 ```
+
+### Standard Agent Verification Command
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\verify_poc.ps1
+```
+Runs all `Echelon.Core` unit tests, builds `Echelon.Godot`, and writes rendered `level_A.png`..`level_E.png` captures into `artifacts/poc_views/` for multimodal visual inspection.
 
 ---
 

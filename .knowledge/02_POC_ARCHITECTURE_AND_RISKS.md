@@ -2,7 +2,7 @@
 
 *Last Updated: 2026-12-28*
 
-## 1. Locked Engine Choice: Godot 4 (.NET / C# 8) — Code-First Orthographic 3D
+## 1. Locked Engine Choice: Godot 4.8 (.NET 10 / C#) — Code-First Orthographic 3D
 
 Chosen specifically to optimize for **Orthographic 3D**, **multi-scale performance (Liechtenstein → Europe)**, and **100% autonomous AI-agent development** (zero human code reading/writing, zero GUI-editor clicks).
 
@@ -17,7 +17,7 @@ Chosen specifically to optimize for **Orthographic 3D**, **multi-scale performan
 | **Automated Visual QA** | Trivial CLI `--capture-levels` screenshot runner for multimodal agent visual inspection | Clunky headless capture | Requires custom screenshot plumbing | Heavy |
 
 ### Architectural Split (Mandatory)
-1. **`src/Echelon.Core` (Pure `.NET 8` C# Class Library — Zero Engine Dependency)**:
+1. **`src/Echelon.Core` (Pure `.NET 10` C# Class Library — Zero Engine Dependency)**:
    - Owns all 64-bit world coordinates (`double` meters), quadtree/chunk indexing, deterministic procedural map/building generation, Order of Battle (OOB) command tree, 2020s unit/country JSON schemas, and simulation tick loop.
    - 100% unit-testable and benchmarkable via `dotnet test` in ~1 second without launching Godot.
    - Strong static typing acts as an automated compiler guardrail for every LLM agent.

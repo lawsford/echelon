@@ -1,0 +1,159 @@
+using System.Diagnostics;
+using Echelon.Core.Map;
+using Echelon.Core.Oob;
+using Echelon.Core.World;
+using Echelon.Core.Zoom;
+using Xunit;
+
+namespace Echelon.Core.Tests;
+
+public class CoreArchitectureTests
+{
+    [Fact]
+    public void FloatingOrigin_MaintainsSubMillimeterPrecision_AtEuropeanScale()
+    {
+        // 4,000 km across Europe where raw float32 fails (~0.25m step error)
+        var cameraOrigin = new WorldPos2D(4_123_456.789, 2_987_654.321);
+        var tankPos = new WorldPos2D(4_123_471.794, 2_987_642.118); // ~19m from camera
+
+        var local = FloatingOrigin.ToLocal(tankPos, cameraOrigin, 12.5);
+        var reconstructed = FloatingOrigin.ToWorld(local, cameraOrigin);
+
+        Assert.InRange(Math.Abs(reconstructed.X - tankPos.X), 0.0, 0.0005); // < 0.5 mm error
+        Assert.InRange(Math.Abs(reconstructed.Z - tankPos.Z), 0.0, 0.0005);
+    }
+
+    [Fact]
+    public void ZoomController_ClassifiesAllFiveLevels_AndControlsAnimationGating()
+    {
+        var bounds = new WorldBounds(0, 32_000, 0, 20_000);
+        var zoom = new ZoomController(bounds.Center, 32_000, bounds);
+
+        Assert.Equal(ZoomLevel.A, zoom.ActiveLevel);
+        Assert.False(zoom.AnimationsEnabled);
+        Assert.False(zoom.StreamMicroChunks);
+
+        zoom.JumpToLevel(ZoomLevel.B);
+        Assert.Equal(ZoomLevel.B, zoom.ActiveLevel);
+        Assert.False(zoom.AnimationsEnabled);
+
+        zoom.JumpToLevel(ZoomLevel.C);
+        Assert.Equal(ZoomLevel.C, zoom.ActiveLevel);
+        Assert.False(zoom.AnimationsEnabled);
+
+        zoom.JumpToLevel(ZoomLevel.D);
+        Assert.Equal(ZoomLevel.D, zoom.ActiveLevel);
+        Assert.True(zoom.AnimationsEnabled);
+        Assert.False(zoom.FullCombatAnimationsEnabled);
+        Assert.True(zoom.StreamMicroChunks);
+
+        zoom.JumpToLevel(ZoomLevel.E);
+        Assert.Equal(ZoomLevel.E, zoom.ActiveLevel);
+        Assert.True(zoom.AnimationsEnabled);
+        Assert.True(zoom.FullCombatAnimationsEnabled);
+        Assert.True(zoom.StreamMicroChunks);
+    }
+
+    [Fact]
+    public void ZoomController_LogarithmicCursorZoom_PreservesAnchorRatio()
+    {
+        var bounds = new WorldBounds(0, 32_000, 0, 20_000);
+        var zoom = new ZoomController(new WorldPos2D(16_000, 10_000), 10_000, bounds);
+        var anchor = new WorldPos2D(18_500, 11_200);
+
+        double relBeforeX = (anchor.X - zoom.FocusWorld.X) / zoom.ViewWidthMeters;
+        double relBeforeZ = (anchor.Z - zoom.FocusWorld.Z) / zoom.ViewWidthMeters;
+
+        zoom.ApplyLogarithmicZoom(scrollSteps: 3.0, cursorAnchorWorld: anchor);
+
+        double relAfterX = (anchor.X - zoom.FocusWorld.X) / zoom.ViewWidthMeters;
+        double relAfterZ = (anchor.Z - zoom.FocusWorld.Z) / zoom.ViewWidthMeters;
+
+        Assert.InRange(Math.Abs(relAfterX - relBeforeX), 0.0, 1e-6);
+        Assert.InRange(Math.Abs(relAfterZ - relBeforeZ), 0.0, 1e-6);
+    }
+
+    [Fact]
+    public void TheaterGenerator_ProducesTwoCountries_TacticalBuildingTraits_AndBorderTrenches()
+    {
+        var map = TheaterGenerator.CreateDefaultTheater();
+
+        Assert.Equal(2, map.Countries.Count);
+        Assert.Contains(map.Settlements, s => s.Tier == SettlementTier.MajorCity);
+        Assert.Contains(map.Settlements, s => s.Tier == SettlementTier.Town);
+        Assert.Contains(map.Settlements, s => s.Tier == SettlementTier.Village);
+        Assert.NotEmpty(map.Districts);
+        Assert.Contains(map.Installations, i => i.Kind == InstallationKind.CommandCenter);
+        Assert.Contains(map.Installations, i => i.Kind == InstallationKind.Airfield);
+        Assert.Contains(map.Installations, i => i.Kind == InstallationKind.SupplyCamp);
+
+        // Verify deterministic chunk generation around primary flashpoint (contains towns + border trenches)
+        var streamer = new ChunkStreamer(map);
+        var flashBounds = WorldBounds.FromCenterAndSize(map.PrimaryFlashpoint, 1_400, 1_000);
+        Assert.True(streamer.Update(flashBounds, streamingEnabled: true));
+        Assert.True(streamer.LoadedCount > 0);
+
+        var allBuildings = streamer.LoadedChunks.Values.SelectMany(c => c.Buildings).ToList();
+        var allTrenches = streamer.LoadedChunks.Values.SelectMany(c => c.Trenches).ToList();
+
+        Assert.NotEmpty(allBuildings);
+        Assert.NotEmpty(allTrenches);
+        Assert.Contains(allBuildings, b => b.TacticalTraits.HasFlag(BuildingTacticalTrait.SniperNest));
+        Assert.Contains(allBuildings, b => b.TacticalTraits.HasFlag(BuildingTacticalTrait.AmmoDepot));
+        Assert.Contains(allBuildings, b => b.TacticalTraits.HasFlag(BuildingTacticalTrait.ForwardBase));
+
+        // Verify clean eviction when zooming out above Level D
+        Assert.True(streamer.Update(map.Bounds, streamingEnabled: false));
+        Assert.Equal(0, streamer.LoadedCount);
+    }
+
+    [Fact]
+    public void TheaterGenerator_ChunkGeneration_IsStrictlyDeterministic()
+    {
+        var map = TheaterGenerator.CreateDefaultTheater();
+        var coord = ChunkCoord.FromWorldPos(map.PrimaryFlashpoint, TheaterMap.ChunkSizeMeters);
+
+        var c1 = TheaterGenerator.GenerateChunk(map, coord);
+        var c2 = TheaterGenerator.GenerateChunk(map, coord);
+
+        Assert.Equal(c1.Buildings.Count, c2.Buildings.Count);
+        Assert.Equal(c1.Trenches.Count, c2.Trenches.Count);
+        for (int i = 0; i < c1.Buildings.Count; i++)
+            Assert.Equal(c1.Buildings[i], c2.Buildings[i]);
+    }
+
+    [Fact]
+    public void TheaterSimulation_BuildsFullOob_AndRunsLevelECombatWithinPerformanceBudget()
+    {
+        var map = TheaterGenerator.CreateDefaultTheater();
+        var sim = new TheaterSimulation(map);
+
+        Assert.Equal(4, sim.Divisions.Count);
+        Assert.Equal(12, sim.Brigades.Count);
+        Assert.Equal(36, sim.Battalions.Count);
+        Assert.Equal(72, sim.Columns.Count);
+        Assert.True(sim.TotalUnitCount >= 3_500, $"Expected 3,500+ units, got {sim.TotalUnitCount}");
+
+        var flashBounds = WorldBounds.FromCenterAndSize(map.PrimaryFlashpoint, 700, 500);
+
+        // Levels A-C: no animations/projectiles
+        sim.Tick(0.05, ZoomLevel.A, map.Bounds);
+        Assert.Empty(sim.ActiveProjectiles);
+
+        // Level E: projectiles, explosions & unit destruction activate cleanly within frame budget
+        var sw = Stopwatch.StartNew();
+        bool sawProjectiles = false;
+        bool sawExplosions = false;
+        for (int step = 0; step < 180; step++) // 9 simulated seconds
+        {
+            sim.Tick(0.05, ZoomLevel.E, flashBounds);
+            if (sim.ActiveProjectiles.Count > 0) sawProjectiles = true;
+            if (sim.ActiveExplosions.Count > 0) sawExplosions = true;
+        }
+        sw.Stop();
+
+        Assert.True(sawProjectiles, "Expected live projectiles firing at Level E flashpoint.");
+        Assert.True(sawExplosions, "Expected projectile impacts/explosions at Level E flashpoint.");
+        Assert.True(sw.ElapsedMilliseconds < 1_000, $"180 ticks took {sw.ElapsedMilliseconds}ms, exceeding POC budget.");
+    }
+}

@@ -25,17 +25,17 @@
 
 ---
 
-## Step 2: Proposed Pre-Alpha POC Skeleton Milestones (Next Phase)
-*(Environment prerequisites to verify/install at start of Step 2: `.NET 8 SDK`, `Godot 4 .NET` CLI binary, and optionally `Python 3` + `Blender` CLI for headless `.glb` generation.)*
+## Step 2: Pre-Alpha POC Skeleton Status — COMPLETE (2026-12-28)
+- [x] **Toolchain Installed**: User-local `.NET 10 SDK (10.0.405)` (`~/.dotnet`) + `Godot 4.8.0 .NET (Mono)` (`winget` package)
+- [x] **M0 — Solution & Test Harness**: `Echelon.sln`, `Directory.Build.props`, `src/Echelon.Core` (`.NET 10`), `tests/Echelon.Core.Tests` (xUnit), `src/Echelon.Godot` (`Godot.NET.Sdk/4.8.0`), `tools/verify_poc.ps1`, `tools/launch_poc.ps1`
+- [x] **M1 — 64-Bit Camera & 5-Tier Zoom Rig**: Floating-origin `WorldPos2D` (`double` meters, sub-mm accuracy verified at 4,000 km European scale), locked Orthographic 3D camera (no rotation), logarithmic cursor-anchored zoom across Levels A–E
+- [x] **M2 — Two-Country Macro Map (Levels A–C)**: Fictional 32 km × 20 km Liechtenstein-scale theater (**Valdoria** vs **Korsenia** across the Vorn River) with borders, elevation shading, 4 Major Cities, 12 Towns/Villages, 24 City Districts, 8 Military Installations (HQ, Airfields, Supply Camps, Depots), highways, and NATO APP-6 markers for Divisions (A), Brigades (B), and Battalions (C) — zero animations
+- [x] **M3 — Chunk Streaming & Micro-Detail (Levels D–E)**: Viewport-driven 256 m deterministic `ChunkStreamer` (0 chunks at A–C; streams roads, 500–900+ GPU-instanced buildings with `SniperNest`/`AmmoDepot`/`ForwardBase` traits, and zig-zag border trenches at D–E)
+- [x] **M4 — Hierarchical OOB & Stress Test**: 4,112 individual tactical units (4 Divisions → 12 Brigades → 36 Battalions → 72 Columns/Clusters) running 180 simulated combat ticks in ~40–52 ms; visually verified across all 5 levels (`level_A.png`..`level_E.png`) with 6/6 unit tests passing
 
-1. **M0 — Solution & Test Harness Bootstrap**:
-   - Create `Echelon.sln`, `src/Echelon.Core`, `tests/Echelon.Core.Tests`, and `src/Echelon.Godot`.
-   - Wire automated CLI screenshot runner (`--capture-poc-views`) so agents can visually verify every milestone.
-2. **M1 — 64-Bit Camera & 5-Tier Zoom Rig**:
-   - Floating-origin Orthographic 3D camera + logarithmic cursor-anchored zoom spanning 50 km (Level A) down to 50 m (Level E) with debug scale/tier HUD.
-3. **M2 — Two-Country Macro Map (Levels A–C)**:
-   - Fictional 2-nation Liechtenstein-scale map (~30 km × 20 km) with vector borders, elevation shading, cities/towns/districts, highways, airfields/supply camps, and programmatically generated NATO APP-6 markers for Divisions (A), Brigades (B), and Installations (C).
-4. **M3 — Chunk Streaming & Procedural Micro-Detail (Levels D–E)**:
-   - Viewport-driven 256 m / 512 m chunk streamer rendering roads, deterministically generated buildings (tagged with tactical viability metadata: sniper nest / ammo depot / FOB), and spline trenches.
-5. **M4 — Hierarchical OOB Materialization & Stress Test**:
-   - Dummy 2020s Order of Battle (e.g., 2 Divisions → 6 Brigades → 20+ Battalions → ~3,000–5,000 individual units) validating smooth cross-fade from Division icons (A) → Brigade icons (B) → moving tank columns & infantry clusters (D) → GPU-instanced individual tanks/artillery/infantry with placeholder firing/destruction VFX (E) at 60 FPS.
+---
+
+## Step 3: Candidate Next Milestones (Awaiting Owner Direction)
+1. **Asset Pipeline v1 (`tools/assets/`)**: Install/wire Blender Python (`bpy`) procedural `.glb` generators for authentic 2020s tanks (Leopard 2A7 / T-90M silhouettes), SPGs, IFVs, infantry, and detailed buildings + NATO SVG export + automated contact-sheet QA.
+2. **Interactive Selection & Order Issuing**: Click/box-select Divisions (A), Brigades (B), Battalions (C), Columns (D), or individual units (E) and issue move/attack/dig-in orders that propagate cleanly down the OOB hierarchy.
+3. **Foundational Gameplay Loop**: Real-time logistics/supply lines (linking Airfields/Supply Camps/Ammo Depots to frontline units), line-of-sight & cover mechanics (sniper nests, trenches, terrain elevation), and initial AI opponent behavior.
