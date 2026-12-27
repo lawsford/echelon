@@ -1,0 +1,35 @@
+# Godot 4+
+.godot/
+*.translation
+export_presets.cfg
+
+# .NET / C#
+bin/
+obj/
+*.user
+*.suo
+*.cache
+*.dll
+*.pdb
+.vs/
+.vscode/
+.idea/
+
+# Python / Asset Tooling
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.blend1
+*.blend2
+
+# Test & Visual Harness Artifacts (ephemeral captures)
+artifacts/
+test-results/
+*.tmp
+*.log
+
+# OS
+.DS_Store
+Thumbs.db
+Desktop.ini
