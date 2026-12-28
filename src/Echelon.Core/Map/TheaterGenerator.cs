@@ -10,6 +10,10 @@ public static class TheaterGenerator
 {
     public const ulong DefaultTheaterSeed = 20261228UL;
 
+    /// <summary>City blocks sit on a world-aligned grid of this pitch, with a street along every grid line.</summary>
+    public const double CityBlockMeters = 64.0;
+    public const double CityStreetWidthMeters = 9.0;
+
     public static TheaterMap CreateDefaultTheater(ulong seed = DefaultTheaterSeed)
     {
         var bounds = new WorldBounds(0.0, TheaterMap.TheaterWidthMeters, 0.0, TheaterMap.TheaterDepthMeters);
@@ -27,7 +31,7 @@ public static class TheaterGenerator
             double z = bounds.MinZ + (bounds.Depth * i / borderSamples);
             double bx = tempMap.GetBorderX(z);
             borderLine.Add(new WorldPos2D(bx, z));
-            riverPoints.Add(new WorldPos2D(bx + Math.Sin(i * 0.45) * 45.0, z));
+            riverPoints.Add(new WorldPos2D(tempMap.GetRiverCenterX(z), z));
         }
 
         // Country polygons (~165 km^2 each, Liechtenstein scale)
@@ -181,12 +185,66 @@ public static class TheaterGenerator
             })
         };
 
+        for (int i = 0; i < roads.Count; i++)
+            roads[i] = roads[i] with { Points = RoundCorners(roads[i].Points) };
+
         var rivers = new List<RiverPolyline>
         {
-            new("river_vorn", "Vorn River", 95.0, riverPoints)
+            new("river_vorn", "Vorn River", TheaterMap.RiverHalfWidthMeters * 2.0, riverPoints)
         };
 
         return new TheaterMap(seed, bounds, countries, settlements, districts, installations, roads, rivers, borderLine, primaryFlashpoint);
+    }
+
+    /// <summary>Replaces each interior polyline corner with a short curve so roads bend instead of kinking.</summary>
+    private static IReadOnlyList<WorldPos2D> RoundCorners(IReadOnlyList<WorldPos2D> pts)
+    {
+        const double maxCornerRadius = 260.0;
+        const int curveSteps = 10;
+
+        var rounded = new List<WorldPos2D> { pts[0] };
+        for (int i = 1; i < pts.Count - 1; i++)
+        {
+            var corner = pts[i];
+            double inLen = corner.DistanceTo(pts[i - 1]);
+            double outLen = corner.DistanceTo(pts[i + 1]);
+            double r = Math.Min(maxCornerRadius, Math.Min(inLen, outLen) * 0.45);
+            var enter = WorldPos2D.Lerp(corner, pts[i - 1], r / inLen);
+            var exit = WorldPos2D.Lerp(corner, pts[i + 1], r / outLen);
+            for (int s = 0; s <= curveSteps; s++)
+            {
+                double t = (double)s / curveSteps;
+                rounded.Add(WorldPos2D.Lerp(WorldPos2D.Lerp(enter, corner, t), WorldPos2D.Lerp(corner, exit, t), t));
+            }
+        }
+        rounded.Add(pts[^1]);
+        return rounded;
+    }
+
+    /// <summary>Adds the parts of an axis-aligned city street that are inside the settlement and on dry land.</summary>
+    private static void AddClippedStreet(TheaterMap map, Settlement settlement, WorldPos2D start, WorldPos2D end, List<LocalRoadSegment> output)
+    {
+        const int steps = 32;
+        WorldPos2D? runStart = null;
+        var last = start;
+        for (int i = 0; i <= steps; i++)
+        {
+            var p = WorldPos2D.Lerp(start, end, (double)i / steps);
+            bool usable = map.DistanceBeyondSettlement(settlement, p) <= 12.0
+                && Math.Abs(map.GetRiverSignedDistance(p)) >= TheaterMap.RiverHalfWidthMeters + 28.0;
+            if (usable)
+            {
+                runStart ??= p;
+                last = p;
+            }
+
+            if ((!usable || i == steps) && runStart.HasValue)
+            {
+                if (last.DistanceTo(runStart.Value) > 16.0)
+                    output.Add(new LocalRoadSegment(runStart.Value, last, (float)CityStreetWidthMeters));
+                runStart = null;
+            }
+        }
     }
 
     /// <summary>
@@ -235,25 +293,21 @@ public static class TheaterGenerator
             }
         }
 
-        bool insideUrban = nearestSettlement != null && nearestSettlementDist < nearestSettlement.RadiusMeters + 160.0;
+        bool insideUrban = nearestSettlement != null && nearestSettlementDist < nearestSettlement.RadiusMeters * TheaterMap.MaxSettlementReach + 185.0;
         bool insideInstall = nearestInstall != null && nearestInstallDist < nearestInstall.RadiusMeters + 120.0;
         ulong nextId = (chunkSeed & 0xFFFF_FFFF_0000_0000UL);
 
         // 2. European Urban Street Grid & Parameterized 9-Building Reference Blocks
         if (insideUrban && nearestSettlement != null)
         {
-            // Clean 64m city blocks separated by 8m asphalt streets; each block holds a 2x2 grid of 28m plots
-            const double blockStep = 64.0;
-            for (int gx = 0; gx < 4; gx++)
+            // Clean 64m city blocks separated by asphalt streets; each block holds a 2x2 grid of 28m plots
+            const double blockStep = CityBlockMeters;
+            for (int g = 0; g < 4; g++)
             {
-                double sx = chunkBounds.MinX + gx * blockStep;
-                if (Math.Abs(sx - map.GetBorderX(chunkCenter.Z)) > 75.0)
-                    localRoads.Add(new LocalRoadSegment(new(sx, chunkBounds.MinZ), new(sx, chunkBounds.MaxZ), 9.0f));
-            }
-            for (int gz = 0; gz < 4; gz++)
-            {
-                double sz = chunkBounds.MinZ + gz * blockStep;
-                localRoads.Add(new LocalRoadSegment(new(chunkBounds.MinX, sz), new(chunkBounds.MaxX, sz), 9.0f));
+                double sx = chunkBounds.MinX + g * blockStep;
+                double sz = chunkBounds.MinZ + g * blockStep;
+                AddClippedStreet(map, nearestSettlement, new(sx, chunkBounds.MinZ), new(sx, chunkBounds.MaxZ), localRoads);
+                AddClippedStreet(map, nearestSettlement, new(chunkBounds.MinX, sz), new(chunkBounds.MaxX, sz), localRoads);
             }
 
             // Place 1 reference building cleanly per 28m plot (2x2 plots per 64m city block -> zero overlap!)
@@ -274,18 +328,29 @@ public static class TheaterGenerator
                             var pos = new WorldPos2D(px, pz);
 
                             double distToCenter = pos.DistanceTo(nearestSettlement.Center);
-                            if (distToCenter > nearestSettlement.RadiusMeters)
+                            if (map.DistanceBeyondSettlement(nearestSettlement, pos) > 0.0)
                                 continue;
 
+                            if (Math.Abs(map.GetRiverSignedDistance(pos)) < TheaterMap.RiverHalfWidthMeters + 50.0)
+                                continue; // Clear of the Vorn River and its banks
+                            if (map.DistanceToNearestRoadEdge(pos) < 17.0)
+                                continue; // Never build on top of a highway
+
                             double distToBorder = Math.Abs(pos.X - map.GetBorderX(pos.Z));
-                            if (distToBorder < 90.0)
-                                continue; // Clear of Vorn River channel
                             if (Math.Abs(distToBorder - 175.0) < 28.0 || Math.Abs(distToBorder - 340.0) < 28.0)
                                 continue; // Keep defensive trench belts clear
 
-                            // Leave occasional urban pocket plazas (~12%) for breathing room
+                            // Leave occasional urban pocket parks (~12%) for breathing room
                             if (rng.NextDouble() < 0.12)
+                            {
+                                int parkTrees = rng.NextInt(3, 7);
+                                for (int t = 0; t < parkTrees; t++)
+                                {
+                                    var treePos = pos.Offset(rng.NextRange(-10.0, 10.0), rng.NextRange(-10.0, 10.0));
+                                    trees.Add(new TreeCluster(treePos, (float)rng.NextRange(2.6, 4.2), (float)rng.NextRange(6.0, 10.0), TreeKind.Broadleaf));
+                                }
                                 continue;
+                            }
 
                             double normDist = distToCenter / Math.Max(200.0, nearestSettlement.RadiusMeters);
                             var (archetype, kind, w, d, h, traits) = PickReferenceBuilding(
@@ -373,18 +438,30 @@ public static class TheaterGenerator
             }
         }
 
-        // 5. Rural Tree / Cover Clusters outside urban cores & river
-        if (!insideUrban && distToRiver > 90.0)
+        // 5. Rural tree cover: dense inside woodland, occasional field and riverbank trees elsewhere
+        const int treeCandidates = 420;
+        for (int t = 0; t < treeCandidates; t++)
         {
-            double forestMask = DeterministicHash.Fbm2D(chunkCenter.X * 0.0005, chunkCenter.Z * 0.0005, map.Seed ^ 0xF02E57UL, 3);
-            int treeCount = forestMask > 0.52 ? rng.NextInt(10, 22) : rng.NextInt(2, 6);
-            for (int t = 0; t < treeCount; t++)
-            {
-                double tx = chunkBounds.MinX + rng.NextRange(8.0, TheaterMap.ChunkSizeMeters - 8.0);
-                double tz = chunkBounds.MinZ + rng.NextRange(8.0, TheaterMap.ChunkSizeMeters - 8.0);
-                if (Math.Abs(tx - map.GetBorderX(tz)) < 80.0) continue;
-                trees.Add(new TreeCluster(new(tx, tz), (float)rng.NextRange(4.0, 8.5), (float)rng.NextRange(7.0, 14.0)));
-            }
+            var pos = new WorldPos2D(
+                chunkBounds.MinX + rng.NextRange(0.0, TheaterMap.ChunkSizeMeters),
+                chunkBounds.MinZ + rng.NextRange(0.0, TheaterMap.ChunkSizeMeters));
+            double keepRoll = rng.NextDouble();
+            double kindRoll = rng.NextDouble();
+            double sizeRoll = rng.NextDouble();
+
+            double riverDist = Math.Abs(map.GetRiverSignedDistance(pos)) - TheaterMap.RiverHalfWidthMeters;
+            if (riverDist < 14.0) continue;
+
+            double forest = map.GetForestDensity(pos);
+            double chance = Math.Max(forest, riverDist < 60.0 ? 0.09 : 0.012);
+            if (keepRoll >= chance) continue;
+            if (map.GetUrbanDensity(pos) > 0.0 || map.DistanceToNearestRoadEdge(pos) < 9.0) continue;
+            if (nearestInstall != null && pos.DistanceTo(nearestInstall.Position) < nearestInstall.RadiusMeters) continue;
+
+            bool conifer = kindRoll < (forest > 0.5 ? 0.62 : 0.10);
+            trees.Add(conifer
+                ? new TreeCluster(pos, (float)(2.8 + sizeRoll * 2.0), (float)(10.0 + sizeRoll * 7.0), TreeKind.Conifer)
+                : new TreeCluster(pos, (float)(3.4 + sizeRoll * 2.6), (float)(7.5 + sizeRoll * 5.0), TreeKind.Broadleaf));
         }
 
         return new ChunkData(coord, chunkBounds, buildings, trenches, localRoads, trees);

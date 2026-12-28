@@ -123,9 +123,9 @@ def make_glass_curtain(size: int):
     interior_var = tile_noise(size, 8, 701)
 
     albedo = np.zeros((size, size, 3), dtype=np.float64)
-    glass_col = (0.11, 0.21, 0.25)
-    spandrel_col = (0.16, 0.21, 0.24)
-    mullion_col = (0.34, 0.37, 0.40)
+    glass_col = (0.24, 0.38, 0.46)
+    spandrel_col = (0.33, 0.43, 0.49)
+    mullion_col = (0.56, 0.61, 0.64)
 
     for c in range(3):
         pane = glass_col[c] + (interior_var - 0.5) * 0.06 + (1.0 - fy) * 0.04

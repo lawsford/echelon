@@ -123,6 +123,55 @@ public class CoreArchitectureTests
     }
 
     [Fact]
+    public void RenderedGround_NeverCoversTheRiver_AndBanksStayDry()
+    {
+        var map = TheaterGenerator.CreateDefaultTheater();
+
+        for (double z = 0.0; z <= TheaterMap.TheaterDepthMeters; z += 7.0)
+        {
+            double centerX = map.GetRiverCenterX(z);
+            double slope = (map.GetRiverCenterX(z + 1.0) - map.GetRiverCenterX(z - 1.0)) * 0.5;
+            double perpendicularToX = Math.Sqrt(1.0 + slope * slope);
+
+            for (double across = -TheaterMap.RiverHalfWidthMeters; across <= TheaterMap.RiverHalfWidthMeters; across += 9.5)
+            {
+                double ground = map.Heightfield.SampleElevation(new WorldPos2D(centerX + across * perpendicularToX, z));
+                Assert.True(ground < TheaterMap.RiverWaterLevelMeters, $"Ground {ground:F2} m covers the river at z={z}, {across} m from center.");
+            }
+
+            foreach (double side in new[] { -1.0, 1.0 })
+            {
+                double bankX = centerX + side * (TheaterMap.RiverHalfWidthMeters + TheaterMap.RiverBankWidthMeters + 30.0) * perpendicularToX;
+                double bank = map.Heightfield.SampleElevation(new WorldPos2D(bankX, z));
+                Assert.True(bank > TheaterMap.RiverWaterLevelMeters, $"Bank {bank:F2} m is below water level at z={z}.");
+            }
+        }
+    }
+
+    [Fact]
+    public void ChunkContent_StaysOutOfTheRiver_AndOffTheHighways()
+    {
+        var map = TheaterGenerator.CreateDefaultTheater();
+        var streamer = new ChunkStreamer(map);
+        streamer.Update(WorldBounds.FromCenterAndSize(map.PrimaryFlashpoint, 1_600, 1_600), streamingEnabled: true);
+        var chunks = streamer.LoadedChunks.Values.ToList();
+
+        double ShoreDistance(WorldPos2D p) => Math.Abs(map.GetRiverSignedDistance(p)) - TheaterMap.RiverHalfWidthMeters;
+
+        Assert.All(chunks.SelectMany(c => c.Trees), t => Assert.True(ShoreDistance(t.Position) > 5.0));
+        Assert.All(chunks.SelectMany(c => c.LocalRoads), r =>
+        {
+            for (int i = 0; i <= 16; i++)
+                Assert.True(ShoreDistance(WorldPos2D.Lerp(r.Start, r.End, i / 16.0)) > 5.0, $"Street {r} runs into the river.");
+        });
+        Assert.All(chunks.SelectMany(c => c.Buildings).Where(b => b.Kind != BuildingKind.MilitaryBunker), b =>
+        {
+            Assert.True(ShoreDistance(b.Position) > b.WidthMeters * 0.5, $"Building {b.Id} stands in the river.");
+            Assert.True(map.DistanceToNearestRoadEdge(b.Position) > b.WidthMeters * 0.5, $"Building {b.Id} stands on a highway.");
+        });
+    }
+
+    [Fact]
     public void TheaterSimulation_BuildsFullOob_AndRunsLevelECombatWithinPerformanceBudget()
     {
         var map = TheaterGenerator.CreateDefaultTheater();

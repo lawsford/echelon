@@ -138,9 +138,10 @@ public sealed class TheaterSimulation
                             double uz = colHome.Z + (col - cols * 0.5) * spacingZ + _rng.NextRange(-3.0, 3.0);
 
                             // Keep flashpoint frontline units on their bank of the Vorn River
-                            double bx = _map.GetBorderX(uz);
-                            if (faction == FactionId.Valdoria && ux > bx - 55.0) ux = bx - 55.0 - row * 12.0;
-                            if (faction == FactionId.Korsenia && ux < bx + 55.0) ux = bx + 55.0 + row * 12.0;
+                            double riverX = _map.GetRiverCenterX(uz);
+                            const double dryOffset = TheaterMap.RiverHalfWidthMeters + 30.0;
+                            if (faction == FactionId.Valdoria && ux > riverX - dryOffset) ux = riverX - dryOffset - row * 12.0;
+                            if (faction == FactionId.Korsenia && ux < riverX + dryOffset) ux = riverX + dryOffset + row * 12.0;
 
                             var uPos = new WorldPos2D(ux, uz);
                             unitList.Add(new TacticalUnit

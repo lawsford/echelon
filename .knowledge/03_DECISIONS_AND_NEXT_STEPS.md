@@ -38,6 +38,8 @@
 - [x] **M5 — Start Menu, Procedural Audio & Standalone Windows `.exe`**: Added Start Menu (`Play`, `Settings`, `Exit`), Settings (`Master`/`Music`/`SFX` volume + Windowed resolution persisted to `user://settings.cfg`), 7 deterministic Python/NumPy DSP audio tracks (`menu_theme`, `battle_ambience`, UI, zoom, tank fire, explosion), Godot 4.8 Mono export templates, and verified standalone `builds/windows/Echelon.exe` (default Windowed 1280×720)
 - [x] **M6 — Visual Pass 1 & 2 (9 Central European Reference Buildings)**: Switched to `Forward+` (Vulkan shadows, SSAO, ACES, ProceduralSky), generated 12 procedural PBR texture sets (`tools/assets/textures/gen_building_textures.py`), built all 9 reference building `.glb` archetypes (`tools/assets/buildings/gen_buildings_9.py`), updated `Echelon.Core` to non-overlapping 28 m urban block plots with `BuildingDamageState` ready for future shelling, froze Level E combat animations, and exported updated `builds/windows/Echelon.exe`
 
+- [x] **M7 — Visual Pass 3 (Terrain, Water, Roads, Building Clarity)**: Poor map visuals were implementation gaps, not a Godot limit. See "Ground & Water Rendering" in [`05_MAP_AND_OOB_SCHEMA.md`](./05_MAP_AND_OOB_SCHEMA.md). Known gaps: chunk generation runs on the main thread (90–600 ms measured for a full view of 25–110 chunks, so expect hitches on big jumps), military structures are still plain boxes, and airbases have no runway.
+
 ---
 
 ## Step 3: Candidate Next Milestones (Awaiting Owner Direction)

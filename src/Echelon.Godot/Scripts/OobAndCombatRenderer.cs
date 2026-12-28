@@ -46,10 +46,11 @@ public sealed partial class OobAndCombatRenderer : Node3D
 
     public override void _Ready()
     {
-        var litMat = new StandardMaterial3D { VertexColorUseAsAlbedo = true, Roughness = 0.65f, Metallic = 0.2f };
+        var litMat = new StandardMaterial3D { VertexColorUseAsAlbedo = true, VertexColorIsSrgb = true, Roughness = 0.65f, Metallic = 0.2f };
         var glowMat = new StandardMaterial3D
         {
             VertexColorUseAsAlbedo = true,
+            VertexColorIsSrgb = true,
             ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
             Transparency = BaseMaterial3D.TransparencyEnum.Alpha
         };
@@ -60,7 +61,7 @@ public sealed partial class OobAndCombatRenderer : Node3D
         _vehicleBarrelsMm = CreateBatch("VehicleBarrels", new BoxMesh { Size = Vector3.One }, litMat);
         _infantryMm = CreateBatch("InfantrySquads", new CapsuleMesh { Radius = 0.65f, Height = 2.4f, RadialSegments = 6, Rings = 2 }, litMat);
         _wrecksMm = CreateBatch("DestroyedWrecks", new BoxMesh { Size = Vector3.One },
-            new StandardMaterial3D { VertexColorUseAsAlbedo = true, Roughness = 0.95f });
+            new StandardMaterial3D { VertexColorUseAsAlbedo = true, VertexColorIsSrgb = true, Roughness = 0.95f });
         _projectilesMm = CreateBatch("Projectiles", new BoxMesh { Size = Vector3.One }, glowMat);
         _explosionsMm = CreateBatch("Explosions", new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = 10, Rings = 6 }, glowMat);
     }

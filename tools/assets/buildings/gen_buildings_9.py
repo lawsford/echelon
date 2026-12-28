@@ -84,7 +84,7 @@ def build_palette(tex_dir: str) -> dict:
         "plaster_white": make_pbr_tex_material("PlasterWhite", tex_dir, "plaster_white", (0.85, 0.84, 0.81, 1.0)),
         "red_brick": make_pbr_tex_material("RedBrick", tex_dir, "red_brick", (0.52, 0.28, 0.21, 1.0)),
         "concrete_panel": make_pbr_tex_material("ConcretePanel", tex_dir, "concrete_panel", (0.64, 0.63, 0.59, 1.0)),
-        "glass": make_pbr_tex_material("GlassCurtain", tex_dir, "glass_curtain", (0.12, 0.22, 0.26, 1.0), 0.12, 0.35),
+        "glass": make_pbr_tex_material("GlassCurtain", tex_dir, "glass_curtain", (0.12, 0.22, 0.26, 1.0), 0.12, 0.15),
         "wood": make_pbr_tex_material("WoodSlat", tex_dir, "wood_slat", (0.52, 0.36, 0.21, 1.0)),
         "terracotta": make_pbr_tex_material("TerracottaRoof", tex_dir, "terracotta_roof", (0.58, 0.32, 0.21, 1.0)),
         "slate": make_pbr_tex_material("SlateMansard", tex_dir, "slate_mansard", (0.34, 0.38, 0.42, 1.0), 0.65, 0.20),
@@ -97,7 +97,7 @@ def build_palette(tex_dir: str) -> dict:
         "trim_stone": bc.make_material("TrimStone", (0.80, 0.77, 0.70, 1.0), roughness=0.80, metallic=0.0),
         "awning_red": bc.make_material("AwningRed", (0.58, 0.22, 0.18, 1.0), roughness=0.85, metallic=0.0),
         "awning_green": bc.make_material("AwningGreen", (0.22, 0.38, 0.24, 1.0), roughness=0.85, metallic=0.0),
-        "grass": bc.make_material("ChurchGrass", (0.27, 0.37, 0.21, 1.0), roughness=0.95, metallic=0.0),
+        "grass": bc.make_material("ChurchGrass", (0.10, 0.16, 0.05, 1.0), roughness=0.95, metallic=0.0),
         "hvac": bc.make_material("HvacMetal", (0.68, 0.70, 0.72, 1.0), roughness=0.45, metallic=0.45),
         "paint_white": bc.make_material("PaintWhite", (0.86, 0.86, 0.84, 1.0), roughness=0.85, metallic=0.0),
     }
@@ -360,7 +360,9 @@ def build_03_glass_office(pal):
     # Stepped recessed penthouse crown
     c.box("glass", (15.4, 15.4, 3.2), (0.0, 0.0, 21.2))
     c.box("plaster_white", (15.8, 15.8, 0.55), (0.0, 0.0, 23.0))
-    c.box("gravel", (14.8, 14.8, 0.20), (0.0, 0.0, 22.95))
+    # Gravel must finish above the slab tops (23.275 / 19.77) or the white slab hides it
+    c.box("gravel", (14.8, 14.8, 0.20), (0.0, 0.0, 23.24))
+    c.box("gravel", (18.0, 18.0, 0.12), (0.0, 0.0, 19.76))
 
     # Rooftop HVAC chiller units & ducts
     c.box("hvac", (3.8, 2.6, 1.35), (-3.2, -2.5, 23.7))
@@ -441,7 +443,7 @@ def build_06_panel_block(pal):
     c.box("concrete_panel", (16.4, 12.0, 17.6), (0.0, 0.0, 9.08))
     # Roof parapet rim + flat gravel roof + central elevator/stair bulkhead
     c.box("trim_stone", (16.8, 12.4, 0.75), (0.0, 0.0, 18.0))
-    c.box("gravel", (15.8, 11.4, 0.25), (0.0, 0.0, 17.95))
+    c.box("gravel", (15.8, 11.4, 0.25), (0.0, 0.0, 18.32))  # finishes above the 18.375 parapet slab
     c.box("concrete_panel", (4.6, 3.8, 2.4), (0.8, 0.4, 19.2))
     c.box("gravel", (4.8, 4.0, 0.20), (0.8, 0.4, 20.45))
 

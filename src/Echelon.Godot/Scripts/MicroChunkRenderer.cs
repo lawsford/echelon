@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Echelon.Core.Map;
 using Echelon.Core.World;
 using Echelon.Core.Zoom;
@@ -10,8 +11,9 @@ namespace Echelon.GodotClient;
 /// <summary>
 /// GPU-instanced MultiMesh renderer for streamed Level D & E chunks:
 /// - Loads all 9 Central European reference building .glb models as multi-surface PBR MultiMeshes
-/// - Renders continuous urban pavement pads & street grids beneath towns
-/// - Renders Level E tactical trait beacons, zig-zag trenches, and forest cover clusters
+/// - Levels every building on a stone foundation and drapes the street grid over the terrain
+/// - Renders woodland and park trees, Level E tactical trait beacons, and zig-zag trenches
+/// Instances are placed relative to an anchor, so panning only moves this node instead of re-uploading everything.
 /// </summary>
 public sealed partial class MicroChunkRenderer : Node3D
 {
@@ -28,23 +30,31 @@ public sealed partial class MicroChunkRenderer : Node3D
         "res://Assets/Buildings/bldg_09_corner_limestone.glb"
     };
 
+    private const float FoundationDepth = 5.0f;
+
     private readonly TheaterMap _map;
+    private readonly MapMaterials _materials;
 
     private readonly MultiMeshInstance3D[] _archetypeBatches = new MultiMeshInstance3D[9];
-    private MultiMeshInstance3D _fallbackBuildingsMm = null!;
-    private MultiMeshInstance3D _urbanPadsMm = null!;
+    private readonly Aabb[] _archetypeBounds = new Aabb[9];
+    private readonly Dictionary<ChunkCoord, MeshInstance3D> _streetMeshes = new();
+    private MultiMeshInstance3D _militaryMm = null!;
+    private MultiMeshInstance3D _foundationsMm = null!;
     private MultiMeshInstance3D _traitBeaconsMm = null!;
     private MultiMeshInstance3D _trenchCutsMm = null!;
     private MultiMeshInstance3D _trenchBermsMm = null!;
-    private MultiMeshInstance3D _streetsMm = null!;
-    private MultiMeshInstance3D _treesMm = null!;
+    private MultiMeshInstance3D _conifersMm = null!;
+    private MultiMeshInstance3D _broadleafMm = null!;
+
+    private WorldPos2D _anchor;
 
     public int RenderedBuildings { get; private set; }
     public int RenderedTrenches { get; private set; }
 
-    public MicroChunkRenderer(TheaterMap map)
+    public MicroChunkRenderer(TheaterMap map, MapMaterials materials)
     {
         _map = map;
+        _materials = materials;
         Name = "MicroChunkRenderer";
     }
 
@@ -60,44 +70,35 @@ public sealed partial class MicroChunkRenderer : Node3D
                 loadedMesh = new BoxMesh { Size = new Vector3(20f, 14f, 18f) };
             }
 
-            var mm = new MultiMesh
+            for (int s = 0; s < loadedMesh.GetSurfaceCount(); s++)
             {
-                TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-                UseColors = false, // Preserve embedded per-surface PBR Albedo/Normal/Roughness/Metallic textures!
-                Mesh = loadedMesh,
-                InstanceCount = 0
-            };
-            var inst = new MultiMeshInstance3D
-            {
-                Name = $"BuildingArchetype_{i + 1:00}",
-                Multimesh = mm,
-                CastShadow = GeometryInstance3D.ShadowCastingSetting.On
-            };
-            AddChild(inst);
-            _archetypeBatches[i] = inst;
+                if (loadedMesh.SurfaceGetMaterial(s) is not BaseMaterial3D mat) continue;
+                mat.TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic;
+                mat.VertexColorUseAsAlbedo = true; // Lets the per-instance tint through on top of the PBR textures
+            }
+
+            _archetypeBounds[i] = loadedMesh.GetAabb();
+            _archetypeBatches[i] = CreateColorBatch($"BuildingArchetype_{i + 1:00}", loadedMesh, null, castShadows: true);
         }
 
-        _fallbackBuildingsMm = CreateColorBatch("MilitaryStructuresBatch", new BoxMesh { Size = Vector3.One },
-            new StandardMaterial3D { VertexColorUseAsAlbedo = true, Roughness = 0.85f }, castShadows: true);
+        _militaryMm = CreateColorBatch("MilitaryStructuresBatch", new BoxMesh { Size = Vector3.One }, VertexColorMaterial(0.85f), castShadows: true);
+        _foundationsMm = CreateColorBatch("BuildingFoundations", new BoxMesh { Size = Vector3.One }, VertexColorMaterial(0.92f), castShadows: true);
+        _trenchCutsMm = CreateColorBatch("TrenchCutsBatch", new BoxMesh { Size = Vector3.One }, VertexColorMaterial(0.98f), castShadows: false);
+        _trenchBermsMm = CreateColorBatch("TrenchBermsBatch", new BoxMesh { Size = Vector3.One }, VertexColorMaterial(0.95f), castShadows: true);
+        _conifersMm = CreateColorBatch("ConiferTrees", TreeMeshes.BuildConifer(), VertexColorMaterial(0.95f), castShadows: true);
+        _broadleafMm = CreateColorBatch("BroadleafTrees", TreeMeshes.BuildBroadleaf(), VertexColorMaterial(0.95f), castShadows: true);
 
-        _urbanPadsMm = CreateColorBatch("UrbanPavementPads", new BoxMesh { Size = Vector3.One },
-            new StandardMaterial3D { AlbedoColor = new Color(0.26f, 0.27f, 0.28f), Roughness = 0.94f }, castShadows: false);
-
-        _traitBeaconsMm = CreateColorBatch("TacticalTraitBeacons", new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = 8, Rings = 4 },
-            new StandardMaterial3D { VertexColorUseAsAlbedo = true, ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded }, castShadows: false);
-
-        _trenchCutsMm = CreateColorBatch("TrenchCutsBatch", new BoxMesh { Size = Vector3.One },
-            new StandardMaterial3D { VertexColorUseAsAlbedo = true, Roughness = 0.98f }, castShadows: false);
-
-        _trenchBermsMm = CreateColorBatch("TrenchBermsBatch", new BoxMesh { Size = Vector3.One },
-            new StandardMaterial3D { VertexColorUseAsAlbedo = true, Roughness = 0.95f }, castShadows: true);
-
-        _streetsMm = CreateColorBatch("LocalStreetsBatch", new BoxMesh { Size = Vector3.One },
-            new StandardMaterial3D { AlbedoColor = new Color(0.20f, 0.21f, 0.23f), Roughness = 0.90f }, castShadows: false);
-
-        _treesMm = CreateColorBatch("TreeClustersBatch", new CylinderMesh { TopRadius = 0.1f, BottomRadius = 1.0f, Height = 1.0f, RadialSegments = 6 },
-            new StandardMaterial3D { VertexColorUseAsAlbedo = true, Roughness = 0.92f }, castShadows: true);
+        var beaconMat = VertexColorMaterial(1f);
+        beaconMat.ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded;
+        _traitBeaconsMm = CreateColorBatch("TacticalTraitBeacons", new SphereMesh { Radius = 1.0f, Height = 2.0f, RadialSegments = 12, Rings = 6 }, beaconMat, castShadows: false);
     }
+
+    private static StandardMaterial3D VertexColorMaterial(float roughness) => new()
+    {
+        VertexColorUseAsAlbedo = true,
+        VertexColorIsSrgb = true,
+        Roughness = roughness
+    };
 
     private static Mesh? ExtractMeshFromGlb(string resPath)
     {
@@ -128,7 +129,7 @@ public sealed partial class MicroChunkRenderer : Node3D
         return null;
     }
 
-    private MultiMeshInstance3D CreateColorBatch(string nodeName, Mesh mesh, Material mat, bool castShadows)
+    private MultiMeshInstance3D CreateColorBatch(string nodeName, Mesh mesh, Material? mat, bool castShadows)
     {
         var mm = new MultiMesh
         {
@@ -150,188 +151,231 @@ public sealed partial class MicroChunkRenderer : Node3D
         return inst;
     }
 
+    /// <summary>Keeps already-uploaded instances in place while the camera moves.</summary>
+    public void SyncOrigin(WorldPos2D cameraOrigin)
+    {
+        var local = FloatingOrigin.ToLocal(_anchor, cameraOrigin);
+        Position = new Vector3(local.X, 0f, local.Z);
+    }
+
     public void RebuildFromChunks(ChunkStreamer streamer, WorldPos2D cameraOrigin, ZoomController zoom)
     {
+        _anchor = cameraOrigin;
+        SyncStreets(streamer);
+
         if (!zoom.StreamMicroChunks || streamer.LoadedCount == 0)
         {
             ClearAll();
             return;
         }
 
-        var perArchetype = new List<Transform3D>[9];
-        for (int a = 0; a < 9; a++) perArchetype[a] = new List<Transform3D>(128);
+        var perArchetype = new List<Instance>[9];
+        for (int a = 0; a < 9; a++) perArchetype[a] = new List<Instance>(128);
 
-        var militaryStructs = new List<(Transform3D Xform, Color Col)>(64);
-        var urbanPads = new List<Transform3D>(256);
-        var trenches = new List<TrenchSegment>(256);
-        var streets = new List<LocalRoadSegment>(256);
-        var trees = new List<TreeCluster>(512);
-        var beacons = new List<(Vector3 Pos, Color Col, float Scale)>(256);
+        var military = new List<Instance>(64);
+        var foundations = new List<Instance>(512);
+        var beacons = new List<Instance>(256);
+        var conifers = new List<Instance>(4096);
+        var broadleaf = new List<Instance>(4096);
+        var trenchCuts = new List<Instance>(256);
+        var trenchBerms = new List<Instance>(256);
 
         bool showLevelEFeatures = zoom.ActiveLevel == ZoomLevel.E;
         int totalBuildings = 0;
 
         foreach (var chunk in streamer.LoadedChunks.Values)
         {
-            trenches.AddRange(chunk.Trenches);
-            streets.AddRange(chunk.LocalRoads);
-            trees.AddRange(chunk.Trees);
-
             foreach (var b in chunk.Buildings)
             {
                 totalBuildings++;
-                float y = TerrainAtlasRenderer.SampleVisualY(_map, b.Position);
-
-                if (b.Kind == BuildingKind.MilitaryBunker || b.Kind == BuildingKind.Hangar)
+                float baseY;
+                if (b.Kind is BuildingKind.MilitaryBunker or BuildingKind.Hangar)
                 {
-                    var local = FloatingOrigin.ToLocal(b.Position, cameraOrigin, y + b.HeightMeters * 0.5f);
-                    var basis = new Basis(Vector3.Up, b.RotationRadians) * Basis.FromScale(new Vector3(b.WidthMeters, b.HeightMeters, b.DepthMeters));
-                    var col = b.Owner == FactionId.Valdoria ? new Color(0.36f, 0.44f, 0.48f) : new Color(0.48f, 0.39f, 0.36f);
-                    militaryStructs.Add((new Transform3D(basis, new Vector3(local.X, local.Y, local.Z)), col));
+                    baseY = TerrainAtlasRenderer.SampleVisualY(_map, b.Position);
+                    var size = new Vector3(b.WidthMeters, b.HeightMeters + 3f, b.DepthMeters);
+                    var col = b.Owner == FactionId.Valdoria ? new Color(0.42f, 0.49f, 0.50f) : new Color(0.52f, 0.46f, 0.39f);
+                    military.Add(new(new Transform3D(new Basis(Vector3.Up, b.RotationRadians) * Basis.FromScale(size),
+                        ToAnchor(b.Position, baseY + size.Y * 0.5f - 3f)), col));
                 }
                 else
                 {
                     int archIdx = Math.Clamp((int)b.Archetype, 0, 8);
-                    // Sink plinth very slightly (-0.15m) into gentle hill slope so no building edge floats!
-                    var local = FloatingOrigin.ToLocal(b.Position, cameraOrigin, y - 0.15f);
-                    var basis = new Basis(Vector3.Up, b.RotationRadians);
-                    perArchetype[archIdx].Add(new Transform3D(basis, new Vector3(local.X, local.Y, local.Z)));
-
-                    // Continuous paved urban pad directly beneath each plot (sits cleanly over terrain)
-                    var padLocal = FloatingOrigin.ToLocal(b.Position, cameraOrigin, y - 0.14f);
-                    var padBasis = Basis.FromScale(new Vector3(31.5f, 0.60f, 31.5f));
-                    urbanPads.Add(new Transform3D(padBasis, new Vector3(padLocal.X, padLocal.Y, padLocal.Z)));
+                    baseY = PlaceBuilding(b, archIdx, perArchetype[archIdx], foundations);
                 }
 
                 if (showLevelEFeatures && b.TacticalTraits != BuildingTacticalTrait.None)
-                {
-                    var local = FloatingOrigin.ToLocal(b.Position, cameraOrigin, y + b.HeightMeters + 2.6f);
-                    int offsetIdx = 0;
-                    if (b.TacticalTraits.HasFlag(BuildingTacticalTrait.SniperNest))
-                        beacons.Add((new Vector3(local.X + (offsetIdx++ * 3.8f), local.Y, local.Z), new Color(0.15f, 0.90f, 1.0f), 1.4f));
-                    if (b.TacticalTraits.HasFlag(BuildingTacticalTrait.AmmoDepot))
-                        beacons.Add((new Vector3(local.X + (offsetIdx++ * 3.8f), local.Y, local.Z), new Color(1.0f, 0.72f, 0.12f), 1.4f));
-                    if (b.TacticalTraits.HasFlag(BuildingTacticalTrait.ForwardBase))
-                        beacons.Add((new Vector3(local.X + (offsetIdx++ * 3.8f), local.Y, local.Z), new Color(0.20f, 0.95f, 0.42f), 1.4f));
-                }
+                    AddBeacons(b, baseY, beacons);
             }
-        }
 
-        // 1. Upload all 9 Reference Building MultiMeshes
-        RenderedBuildings = totalBuildings;
-        for (int a = 0; a < 9; a++)
-        {
-            var list = perArchetype[a];
-            var mm = _archetypeBatches[a].Multimesh;
-            mm.InstanceCount = list.Count;
-            for (int i = 0; i < list.Count; i++)
-                mm.SetInstanceTransform(i, list[i]);
-        }
+            foreach (var tree in chunk.Trees)
+                AddTree(tree, conifers, broadleaf);
 
-        // 1b. Military structures fallback batch
-        var milMm = _fallbackBuildingsMm.Multimesh;
-        milMm.InstanceCount = militaryStructs.Count;
-        for (int i = 0; i < militaryStructs.Count; i++)
-        {
-            milMm.SetInstanceTransform(i, militaryStructs[i].Xform);
-            milMm.SetInstanceColor(i, militaryStructs[i].Col);
-        }
-
-        // 1c. Continuous urban pavement pads
-        var padMm = _urbanPadsMm.Multimesh;
-        padMm.InstanceCount = urbanPads.Count;
-        for (int i = 0; i < urbanPads.Count; i++)
-        {
-            padMm.SetInstanceTransform(i, urbanPads[i]);
-            padMm.SetInstanceColor(i, new Color(0.30f, 0.31f, 0.32f));
-        }
-
-        // 2. Tactical Trait Beacons (Level E only)
-        var tBeaconMm = _traitBeaconsMm.Multimesh;
-        tBeaconMm.InstanceCount = beacons.Count;
-        for (int i = 0; i < beacons.Count; i++)
-        {
-            var (pos, col, sc) = beacons[i];
-            tBeaconMm.SetInstanceTransform(i, new Transform3D(Basis.FromScale(Vector3.One * sc), pos));
-            tBeaconMm.SetInstanceColor(i, col);
-        }
-
-        // 3. Trenches (Level E only)
-        RenderedTrenches = showLevelEFeatures ? trenches.Count : 0;
-        var cutMm = _trenchCutsMm.Multimesh;
-        var bermMm = _trenchBermsMm.Multimesh;
-        if (showLevelEFeatures && trenches.Count > 0)
-        {
-            cutMm.InstanceCount = trenches.Count;
-            bermMm.InstanceCount = trenches.Count;
-            for (int i = 0; i < trenches.Count; i++)
+            if (showLevelEFeatures)
             {
-                var tr = trenches[i];
-                var mid = WorldPos2D.Lerp(tr.Start, tr.End, 0.5);
-                double dx = tr.End.X - tr.Start.X;
-                double dz = tr.End.Z - tr.Start.Z;
-                float len = (float)Math.Sqrt(dx * dx + dz * dz);
-                float yaw = -(float)Math.Atan2(dz, dx);
-                float y = TerrainAtlasRenderer.SampleVisualY(_map, mid);
-                var local = FloatingOrigin.ToLocal(mid, cameraOrigin, y + 0.55f);
-
-                var rot = new Basis(Vector3.Up, yaw);
-                bermMm.SetInstanceTransform(i, new Transform3D(rot * Basis.FromScale(new Vector3(len + 1.2f, 1.3f, tr.WidthMeters + 2.8f)), new Vector3(local.X, local.Y, local.Z)));
-                bermMm.SetInstanceColor(i, new Color(0.45f, 0.40f, 0.31f));
-                cutMm.SetInstanceTransform(i, new Transform3D(rot * Basis.FromScale(new Vector3(len + 0.6f, 1.5f, tr.WidthMeters)), new Vector3(local.X, local.Y + 0.25f, local.Z)));
-                cutMm.SetInstanceColor(i, new Color(0.10f, 0.08f, 0.07f));
+                foreach (var trench in chunk.Trenches)
+                    AddTrench(trench, trenchCuts, trenchBerms);
             }
         }
+
+        RenderedBuildings = totalBuildings;
+        RenderedTrenches = trenchCuts.Count;
+        for (int a = 0; a < 9; a++)
+            Upload(_archetypeBatches[a], perArchetype[a]);
+        Upload(_militaryMm, military);
+        Upload(_foundationsMm, foundations);
+        Upload(_traitBeaconsMm, beacons);
+        Upload(_trenchCutsMm, trenchCuts);
+        Upload(_trenchBermsMm, trenchBerms);
+        Upload(_conifersMm, conifers);
+        Upload(_broadleafMm, broadleaf);
+    }
+
+    /// <summary>Sits the building on the highest corner of its plot and fills the gap below with a foundation.</summary>
+    private float PlaceBuilding(BuildingInstance b, int archIdx, List<Instance> buildings, List<Instance> foundations)
+    {
+        var rot = new Basis(Vector3.Up, b.RotationRadians);
+        var bounds = _archetypeBounds[archIdx];
+        var center = rot * new Vector3(bounds.Position.X + bounds.Size.X * 0.5f, 0f, bounds.Position.Z + bounds.Size.Z * 0.5f);
+
+        float baseY = float.MinValue;
+        for (int corner = 0; corner < 4; corner++)
+        {
+            var offset = center + rot * new Vector3(
+                ((corner & 1) == 0 ? -0.5f : 0.5f) * bounds.Size.X, 0f,
+                ((corner & 2) == 0 ? -0.5f : 0.5f) * bounds.Size.Z);
+            baseY = MathF.Max(baseY, TerrainAtlasRenderer.SampleVisualY(_map, b.Position.Offset(offset.X, offset.Z)));
+        }
+
+        // Slight brightness and warmth differences keep neighbouring copies of the same model apart
+        float value = 0.88f + 0.17f * Hash01(b.Position, 1);
+        float warmth = (Hash01(b.Position, 2) - 0.5f) * 0.10f;
+        var tint = new Color(value * (1f + warmth), value, value * (1f - warmth));
+
+        var origin = ToAnchor(b.Position, baseY);
+        buildings.Add(new(new Transform3D(rot, origin), tint));
+
+        var size = new Vector3(bounds.Size.X - 0.4f, FoundationDepth, bounds.Size.Z - 0.4f);
+        foundations.Add(new(new Transform3D(rot * Basis.FromScale(size),
+            origin + center + new Vector3(0f, 0.1f - FoundationDepth * 0.5f, 0f)), new Color(0.56f, 0.54f, 0.50f)));
+        return baseY;
+    }
+
+    private void AddBeacons(BuildingInstance b, float baseY, List<Instance> beacons)
+    {
+        var pos = ToAnchor(b.Position, baseY + b.HeightMeters + 2.6f);
+        void Add(BuildingTacticalTrait trait, Color color)
+        {
+            if (!b.TacticalTraits.HasFlag(trait)) return;
+            beacons.Add(new(new Transform3D(Basis.FromScale(Vector3.One * 1.1f), pos), color));
+            pos.X += 3.8f;
+        }
+        Add(BuildingTacticalTrait.SniperNest, new Color(0.15f, 0.90f, 1.0f));
+        Add(BuildingTacticalTrait.AmmoDepot, new Color(1.0f, 0.72f, 0.12f));
+        Add(BuildingTacticalTrait.ForwardBase, new Color(0.20f, 0.95f, 0.42f));
+    }
+
+    private void AddTree(TreeCluster tree, List<Instance> conifers, List<Instance> broadleaf)
+    {
+        float shade = Hash01(tree.Position, 3);
+        var origin = ToAnchor(tree.Position, TerrainAtlasRenderer.SampleVisualY(_map, tree.Position) - 0.2f);
+        var basis = new Basis(Vector3.Up, shade * Mathf.Tau) * Basis.FromScale(new Vector3(tree.RadiusMeters, tree.HeightMeters, tree.RadiusMeters));
+        if (tree.Kind == TreeKind.Conifer)
+            conifers.Add(new(new Transform3D(basis, origin), new Color(0.22f, 0.34f, 0.21f).Lerp(new Color(0.32f, 0.44f, 0.25f), shade)));
         else
+            broadleaf.Add(new(new Transform3D(basis, origin), new Color(0.33f, 0.44f, 0.20f).Lerp(new Color(0.50f, 0.56f, 0.28f), shade)));
+    }
+
+    private void AddTrench(TrenchSegment tr, List<Instance> cuts, List<Instance> berms)
+    {
+        var mid = WorldPos2D.Lerp(tr.Start, tr.End, 0.5);
+        var delta = tr.End - tr.Start;
+        float len = (float)tr.Start.DistanceTo(tr.End);
+        float startY = TerrainAtlasRenderer.SampleVisualY(_map, tr.Start);
+        float endY = TerrainAtlasRenderer.SampleVisualY(_map, tr.End);
+        var rot = new Basis(Vector3.Up, -(float)Math.Atan2(delta.Z, delta.X)) * new Basis(Vector3.Back, MathF.Atan2(endY - startY, len));
+        var pos = ToAnchor(mid, (startY + endY) * 0.5f + 0.35f);
+
+        berms.Add(new(new Transform3D(rot * Basis.FromScale(new Vector3(len + 1.2f, 1.3f, tr.WidthMeters + 2.8f)), pos), new Color(0.50f, 0.43f, 0.32f)));
+        cuts.Add(new(new Transform3D(rot * Basis.FromScale(new Vector3(len + 0.6f, 1.5f, tr.WidthMeters)), pos + new Vector3(0f, 0.25f, 0f)), new Color(0.20f, 0.16f, 0.12f)));
+    }
+
+    /// <summary>Street geometry is static, so it is built once per chunk and kept until that chunk unloads.</summary>
+    private void SyncStreets(ChunkStreamer streamer)
+    {
+        foreach (var coord in _streetMeshes.Keys.Where(c => !streamer.LoadedChunks.ContainsKey(c)).ToList())
         {
-            cutMm.InstanceCount = 0;
-            bermMm.InstanceCount = 0;
+            _streetMeshes[coord].QueueFree();
+            _streetMeshes.Remove(coord);
         }
 
-        // 4. Local Urban Streets
-        var stMm = _streetsMm.Multimesh;
-        stMm.InstanceCount = streets.Count;
-        for (int i = 0; i < streets.Count; i++)
+        foreach (var (coord, chunk) in streamer.LoadedChunks)
         {
-            var r = streets[i];
-            var mid = WorldPos2D.Lerp(r.Start, r.End, 0.5);
-            double dx = r.End.X - r.Start.X;
-            double dz = r.End.Z - r.Start.Z;
-            float len = (float)Math.Sqrt(dx * dx + dz * dz);
-            float yaw = -(float)Math.Atan2(dz, dx);
-            float y = TerrainAtlasRenderer.SampleVisualY(_map, mid) + 0.12f;
-            var local = FloatingOrigin.ToLocal(mid, cameraOrigin, y);
-            var basis = new Basis(Vector3.Up, yaw) * Basis.FromScale(new Vector3(len, 0.28f, r.WidthMeters));
-            stMm.SetInstanceTransform(i, new Transform3D(basis, new Vector3(local.X, local.Y, local.Z)));
-            stMm.SetInstanceColor(i, new Color(0.20f, 0.21f, 0.23f));
+            if (chunk.LocalRoads.Count == 0) continue;
+            var origin = new WorldPos2D(chunk.Bounds.MinX, chunk.Bounds.MinZ);
+            if (!_streetMeshes.TryGetValue(coord, out var streets))
+            {
+                var buffers = new MeshBuffers();
+                foreach (var road in chunk.LocalRoads)
+                    RibbonMeshBuilder.AppendRoad(buffers, _map, new[] { road.Start, road.End }, road.WidthMeters, RibbonMeshBuilder.RoadKind.CityStreet, origin);
+
+                streets = new MeshInstance3D
+                {
+                    Name = $"Streets_{coord.X}_{coord.Z}",
+                    Mesh = buffers.Commit(),
+                    MaterialOverride = _materials.Road,
+                    CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+                };
+                AddChild(streets);
+                streets.SetInstanceShaderParameter("tile_origin", new Vector2((float)origin.X, (float)origin.Z));
+                _streetMeshes[coord] = streets;
+            }
+            streets.Position = ToAnchor(origin, 0f);
+        }
+    }
+
+    private Vector3 ToAnchor(WorldPos2D pos, float y)
+    {
+        var l = FloatingOrigin.ToLocal(pos, _anchor, y);
+        return new Vector3(l.X, l.Y, l.Z);
+    }
+
+    private static float Hash01(WorldPos2D pos, ulong salt)
+        => (float)DeterministicHash.ToUnitDouble(DeterministicHash.Combine(salt, (int)(pos.X * 4.0), (int)(pos.Z * 4.0)));
+
+    private readonly record struct Instance(Transform3D Xform, Color Tint);
+
+    private static void Upload(MultiMeshInstance3D target, List<Instance> items)
+    {
+        const int stride = 16; // 3x4 transform rows followed by RGBA
+        var buffer = new float[items.Count * stride];
+        for (int i = 0; i < items.Count; i++)
+        {
+            var (x, c) = items[i];
+            var b = x.Basis;
+            int o = i * stride;
+            buffer[o] = b.X.X; buffer[o + 1] = b.Y.X; buffer[o + 2] = b.Z.X; buffer[o + 3] = x.Origin.X;
+            buffer[o + 4] = b.X.Y; buffer[o + 5] = b.Y.Y; buffer[o + 6] = b.Z.Y; buffer[o + 7] = x.Origin.Y;
+            buffer[o + 8] = b.X.Z; buffer[o + 9] = b.Y.Z; buffer[o + 10] = b.Z.Z; buffer[o + 11] = x.Origin.Z;
+            buffer[o + 12] = c.R; buffer[o + 13] = c.G; buffer[o + 14] = c.B; buffer[o + 15] = c.A;
         }
 
-        // 5. Tree / Cover Clusters
-        var trMm = _treesMm.Multimesh;
-        trMm.InstanceCount = trees.Count;
-        for (int i = 0; i < trees.Count; i++)
-        {
-            var tc = trees[i];
-            float y = TerrainAtlasRenderer.SampleVisualY(_map, tc.Position);
-            var local = FloatingOrigin.ToLocal(tc.Position, cameraOrigin, y + tc.HeightMeters * 0.5f);
-            var basis = Basis.FromScale(new Vector3(tc.RadiusMeters, tc.HeightMeters, tc.RadiusMeters));
-            trMm.SetInstanceTransform(i, new Transform3D(basis, new Vector3(local.X, local.Y, local.Z)));
-            trMm.SetInstanceColor(i, new Color(0.18f, 0.30f, 0.17f));
-        }
+        var mm = target.Multimesh;
+        mm.InstanceCount = items.Count;
+        if (items.Count > 0) mm.Buffer = buffer;
     }
 
     private void ClearAll()
     {
         RenderedBuildings = 0;
         RenderedTrenches = 0;
-        for (int a = 0; a < 9; a++)
-            _archetypeBatches[a].Multimesh.InstanceCount = 0;
-        _fallbackBuildingsMm.Multimesh.InstanceCount = 0;
-        _urbanPadsMm.Multimesh.InstanceCount = 0;
+        foreach (var batch in _archetypeBatches)
+            batch.Multimesh.InstanceCount = 0;
+        _militaryMm.Multimesh.InstanceCount = 0;
+        _foundationsMm.Multimesh.InstanceCount = 0;
         _traitBeaconsMm.Multimesh.InstanceCount = 0;
         _trenchCutsMm.Multimesh.InstanceCount = 0;
         _trenchBermsMm.Multimesh.InstanceCount = 0;
-        _streetsMm.Multimesh.InstanceCount = 0;
-        _treesMm.Multimesh.InstanceCount = 0;
+        _conifersMm.Multimesh.InstanceCount = 0;
+        _broadleafMm.Multimesh.InstanceCount = 0;
     }
 }

@@ -25,6 +25,7 @@ public partial class EchelonBootstrap : Node3D
 
     private Camera3D _camera = null!;
     private DirectionalLight3D _sun = null!;
+    private MapMaterials _materials = null!;
     private TerrainAtlasRenderer _terrain = null!;
     private MicroChunkRenderer _microChunks = null!;
     private OobAndCombatRenderer _combat = null!;
@@ -35,7 +36,6 @@ public partial class EchelonBootstrap : Node3D
     private bool _paused;
     private bool _dragging;
     private Vector2 _lastMousePos;
-    private WorldPos2D _lastOriginForChunks = new(double.NaN, double.NaN);
     private ZoomLevel _lastLevelForChunks = ZoomLevel.A;
     private ZoomLevel _lastAudioZoomLevel = ZoomLevel.A;
     private int _prevProjectileCount;
@@ -45,6 +45,7 @@ public partial class EchelonBootstrap : Node3D
     private string? _captureOutDir;
     private int _captureStage = -1;
     private int _captureWarmupFrames;
+    private const int CaptureFramesPerStage = 12; // Enough for GPU timings to settle
 
     // Fixed isometric yaw (45 deg, zero rotation in Build 1)
     private const float FixedIsometricYawDeg = 45.0f;
@@ -68,8 +69,9 @@ public partial class EchelonBootstrap : Node3D
         SetupEnvironmentAndLighting();
         SetupOrthographicCamera();
 
-        _terrain = new TerrainAtlasRenderer(_map);
-        _microChunks = new MicroChunkRenderer(_map);
+        _materials = new MapMaterials(_map);
+        _terrain = new TerrainAtlasRenderer(_map, _materials);
+        _microChunks = new MicroChunkRenderer(_map, _materials);
         _combat = new OobAndCombatRenderer(_map, _sim);
         AddChild(_terrain);
         AddChild(_microChunks);
@@ -90,6 +92,7 @@ public partial class EchelonBootstrap : Node3D
         if (_captureOutDir != null)
         {
             Directory.CreateDirectory(_captureOutDir);
+            RenderingServer.ViewportSetMeasureRenderTime(GetViewport().GetViewportRid(), true);
             _captureStage = 0;
             _captureWarmupFrames = 0;
             PositionForCaptureStage(0);
@@ -143,17 +146,17 @@ public partial class EchelonBootstrap : Node3D
         var env = new Godot.Environment
         {
             BackgroundMode = Godot.Environment.BGMode.Color,
-            BackgroundColor = new Color(0.08f, 0.11f, 0.15f),
+            BackgroundColor = MapMaterials.BackdropColor,
             Sky = sky,
             AmbientLightSource = Godot.Environment.AmbientSource.Sky,
-            AmbientLightSkyContribution = 0.65f,
-            AmbientLightEnergy = 0.42f,
+            AmbientLightSkyContribution = 1.0f,
+            AmbientLightEnergy = 0.75f,
             ReflectedLightSource = Godot.Environment.ReflectionSource.Sky,
             TonemapMode = Godot.Environment.ToneMapper.Aces,
-            TonemapExposure = 0.76f,
+            TonemapExposure = 1.0f,
             SsaoEnabled = true,
-            SsaoRadius = 3.2f,
-            SsaoIntensity = 2.1f,
+            SsaoRadius = 2.6f,
+            SsaoIntensity = 1.6f,
             SsaoPower = 1.5f
         };
         AddChild(new WorldEnvironment { Name = "TacticalEnvironment", Environment = env });
@@ -161,14 +164,16 @@ public partial class EchelonBootstrap : Node3D
         _sun = new DirectionalLight3D
         {
             Name = "TacticalSun",
-            LightEnergy = 1.25f,
-            LightColor = new Color(1.0f, 0.94f, 0.85f),
+            LightEnergy = 1.35f,
+            LightColor = new Color(1.0f, 0.95f, 0.87f),
             ShadowEnabled = false,
-            DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel4Splits,
-            DirectionalShadowMaxDistance = 1_400f,
-            ShadowBias = 0.06f,
-            ShadowNormalBias = 1.35f,
-            ShadowBlur = 1.5f
+            // An orthographic view is equally detailed everywhere, so one full-resolution map beats distance splits
+            DirectionalShadowMode = DirectionalLight3D.ShadowMode.Orthogonal,
+            DirectionalShadowFadeStart = 1.0f,
+            ShadowOpacity = 0.86f,
+            ShadowBias = 0.05f,
+            ShadowNormalBias = 1.2f,
+            ShadowBlur = 1.0f
         };
         _sun.RotationDegrees = new Vector3(-48f, 28f, 0f);
         AddChild(_sun);
@@ -354,7 +359,12 @@ public partial class EchelonBootstrap : Node3D
         float pitchRad = Mathf.DegToRad(pitchDeg);
 
         float focusY = TerrainAtlasRenderer.SampleVisualY(_map, _zoom.FocusWorld);
-        float camDist = MathF.Max(1_200f, (float)_zoom.ViewWidthMeters * 0.9f);
+        // Sit as close as possible without clipping the bottom of the view: the shadow map has to cover this whole depth range
+        bool tactical = _zoom.ActiveLevel >= ZoomLevel.D;
+        float camDist = tactical
+            ? _camera.Size * 0.5f / MathF.Tan(pitchRad) + 160f
+            : MathF.Max(1_200f, (float)_zoom.ViewWidthMeters * 0.9f);
+        _camera.Far = camDist * 2f + (tactical ? 0f : 2_000f);
 
         var offset = new Vector3(
             MathF.Sin(yawRad) * MathF.Cos(pitchRad),
@@ -365,20 +375,18 @@ public partial class EchelonBootstrap : Node3D
         _camera.LookAt(new Vector3(0f, focusY, 0f), Vector3.Up);
 
         var visibleBounds = _zoom.ComputeVisibleBounds(aspect);
-        _sun.ShadowEnabled = _zoom.ActiveLevel >= ZoomLevel.D;
+        _sun.ShadowEnabled = tactical;
+        _sun.DirectionalShadowMaxDistance = _camera.Far;
+        _materials.Sync(_zoom, (float)(_zoom.ViewWidthMeters / Math.Max(1f, vpSize.X)));
         _terrain.SyncOriginAndZoom(_zoom.FocusWorld, _zoom);
 
         bool chunksChanged = _streamer.Update(visibleBounds, _zoom.StreamMicroChunks);
-        bool originMoved = double.IsNaN(_lastOriginForChunks.X)
-            || _zoom.FocusWorld.DistanceTo(_lastOriginForChunks) > 0.25
-            || _zoom.ActiveLevel != _lastLevelForChunks;
-
-        if (chunksChanged || originMoved)
+        if (chunksChanged || _zoom.ActiveLevel != _lastLevelForChunks)
         {
             _microChunks.RebuildFromChunks(_streamer, _zoom.FocusWorld, _zoom);
-            _lastOriginForChunks = _zoom.FocusWorld;
             _lastLevelForChunks = _zoom.ActiveLevel;
         }
+        _microChunks.SyncOrigin(_zoom.FocusWorld);
 
         if (dt > 0.0)
             _sim.Tick(dt, _zoom.ActiveLevel, visibleBounds);
@@ -422,6 +430,12 @@ public partial class EchelonBootstrap : Node3D
             case 6: // Level E: Close-up of Bruckenfeld town center showcasing all 9 PBR reference buildings + shadows + SSAO
                 _zoom.SetView(_map.PrimaryFlashpoint.Offset(-500, -50), 210.0);
                 break;
+            case 7: // Level D: Vorn River crossing, banks, woodland and farmland
+                _zoom.SetView(_map.PrimaryFlashpoint.Offset(60, 120), 1_050.0);
+                break;
+            case 8: // Level E: Highway bridge and water surface up close
+                _zoom.SetView(_map.PrimaryFlashpoint.Offset(35, 20), 260.0);
+                break;
         }
         SyncCameraAndWorld(0.016);
     }
@@ -430,14 +444,14 @@ public partial class EchelonBootstrap : Node3D
     {
         SyncCameraAndWorld(0.016);
         _captureWarmupFrames++;
-        if (_captureWarmupFrames < 4) return;
+        if (_captureWarmupFrames < CaptureFramesPerStage) return;
 
-        string[] names = { "menu_main", "menu_settings", "level_A", "level_B", "level_C", "level_D", "level_E" };
+        string[] names = { "menu_main", "menu_settings", "level_A", "level_B", "level_C", "level_D", "level_E", "level_D_river", "level_E_river" };
         string outPath = Path.Combine(_captureOutDir!, $"{names[_captureStage]}.png");
         var img = GetViewport().GetTexture().GetImage();
         img.SavePng(outPath);
 
-        GD.Print($"[POC-CAPTURE] Saved {names[_captureStage]}.png | InGame={_inGame} | Level={_zoom.ActiveLevel} | Scale={_zoom.ViewWidthMeters:F0}m | Chunks={_streamer.LoadedCount} | Bldgs={_microChunks.RenderedBuildings} | Trenches={_microChunks.RenderedTrenches} | Proj={_sim.ActiveProjectiles.Count}");
+        GD.Print($"[POC-CAPTURE] Saved {names[_captureStage]}.png | InGame={_inGame} | Level={_zoom.ActiveLevel} | Scale={_zoom.ViewWidthMeters:F0}m | Chunks={_streamer.LoadedCount} | Bldgs={_microChunks.RenderedBuildings} | Trenches={_microChunks.RenderedTrenches} | Proj={_sim.ActiveProjectiles.Count} | GpuMs={RenderingServer.ViewportGetMeasuredRenderTimeGpu(GetViewport().GetViewportRid()):F1}");
 
         _captureStage++;
         _captureWarmupFrames = 0;

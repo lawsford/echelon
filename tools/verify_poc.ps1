@@ -21,7 +21,11 @@ Write-Host "=== 2. Building Echelon.Godot ==="
 & $Dotnet build "$RepoRoot\src\Echelon.Godot\Echelon.Godot.csproj"
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-Write-Host "=== 3. Capturing Levels A-E Visual Verification Screenshots ==="
+Write-Host "=== 3. Importing Assets (so rebuilt models/textures are never verified stale) ==="
+& $GodotExe --headless --path "$RepoRoot\src\Echelon.Godot" --import | Out-Null
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+Write-Host "=== 4. Capturing Levels A-E Visual Verification Screenshots ==="
 New-Item -ItemType Directory -Force -Path $CaptureDir | Out-Null
 & $GodotExe --path "$RepoRoot\src\Echelon.Godot" -- --capture-poc-views="$CaptureDir"
 exit $LASTEXITCODE

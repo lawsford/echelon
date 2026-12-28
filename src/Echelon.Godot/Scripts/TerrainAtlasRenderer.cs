@@ -1,5 +1,5 @@
-using System;
 using System.Collections.Generic;
+using System.Linq;
 using Echelon.Core.Map;
 using Echelon.Core.World;
 using Echelon.Core.Zoom;
@@ -8,37 +8,41 @@ using Godot;
 namespace Echelon.GodotClient;
 
 /// <summary>
-/// Builds and updates the macro 32km x 20km 3D terrain mesh, country borders, Vorn River, and primary highways.
+/// Builds the macro 32km x 20km map: terrain tiles, the Vorn River, highways with bridges, and strategic map lines.
 /// Anchored dynamically via 64-bit Floating Origin so world coordinates stay rock-solid near (0,0,0).
 /// </summary>
 public sealed partial class TerrainAtlasRenderer : Node3D
 {
+    public const float ElevationVisualScale = 0.65f;
+
+    private const int CellsPerTile = 125; // 4 km tiles, small enough to cull at Levels C-E
+    private const float WaterMeshHalfWidth = (float)TheaterMap.RiverHalfWidthMeters + 6f;
+
     private readonly TheaterMap _map;
-    private MeshInstance3D _terrainMesh = null!;
-    private MeshInstance3D _borderMesh = null!;
-    private MeshInstance3D _riverMesh = null!;
-    private MeshInstance3D _highwaysMesh = null!;
-    private StandardMaterial3D _borderMat = null!;
-    private StandardMaterial3D _highwayMat = null!;
+    private readonly MapMaterials _materials;
+    private readonly List<MeshInstance3D> _atlasOnly = new();
+    private readonly List<MeshInstance3D> _tacticalOnly = new();
+    private MeshInstance3D _atlasRiver = null!;
+    private MeshInstance3D _atlasBorder = null!;
 
-    private const float ElevationVisualScale = 0.65f;
-
-    public TerrainAtlasRenderer(TheaterMap map)
+    public TerrainAtlasRenderer(TheaterMap map, MapMaterials materials)
     {
         _map = map;
+        _materials = materials;
         Name = "TerrainAtlasRenderer";
     }
 
     public override void _Ready()
     {
-        BuildTerrainSurface();
-        BuildRiverRibbon();
-        BuildBorderRibbon();
-        BuildHighwaysRibbon();
+        BuildTerrainTiles();
+        AddMesh("VornRiver", RibbonMeshBuilder.BuildRiver(_map, WaterMeshHalfWidth), _materials.Water);
+        BuildRoads();
+        BuildAtlasLines();
     }
 
+    /// <summary>Rendered ground height. Exactly matches the drawn terrain triangles.</summary>
     public static float SampleVisualY(TheaterMap map, WorldPos2D pos)
-        => (float)(map.SampleElevationMeters(pos) * ElevationVisualScale);
+        => (float)map.Heightfield.SampleElevation(pos) * ElevationVisualScale;
 
     public void SyncOriginAndZoom(WorldPos2D cameraOrigin, ZoomController zoom)
     {
@@ -46,236 +50,119 @@ public sealed partial class TerrainAtlasRenderer : Node3D
         var localOrigin = FloatingOrigin.ToLocal(WorldPos2D.Zero, cameraOrigin, 0.0);
         Position = new Vector3(localOrigin.X, 0f, localOrigin.Z);
 
-        // Border line glows crisply at Levels A-C and becomes subtle at Levels D-E
-        float borderAlpha = zoom.ActiveLevel <= ZoomLevel.C ? 0.92f : 0.35f;
-        _borderMat.AlbedoColor = new Color(0.95f, 0.25f, 0.22f, borderAlpha);
-
-        // Highways clearly visible from Level B down to E
-        float hwyAlpha = zoom.ActiveLevel == ZoomLevel.A ? 0.45f : 0.92f;
-        _highwayMat.AlbedoColor = zoom.ActiveLevel >= ZoomLevel.D
-            ? new Color(0.25f, 0.26f, 0.29f, hwyAlpha)
-            : new Color(0.78f, 0.73f, 0.52f, hwyAlpha);
+        bool atlas = zoom.ActiveLevel <= ZoomLevel.C;
+        foreach (var line in _atlasOnly) line.Visible = atlas;
+        foreach (var mesh in _tacticalOnly) mesh.Visible = !atlas;
+        _atlasRiver.Visible = zoom.ActiveLevel <= ZoomLevel.B;
+        _atlasBorder.Visible = zoom.ActiveLevel <= ZoomLevel.D;
     }
 
-    private void BuildTerrainSurface()
+    private void BuildTerrainTiles()
     {
-        const int cols = 160;
-        const int rows = 100;
-        double dx = TheaterMap.TheaterWidthMeters / cols;
-        double dz = TheaterMap.TheaterDepthMeters / rows;
-
-        var st = new SurfaceTool();
-        st.Begin(Mesh.PrimitiveType.Triangles);
-
-        var verts = new Vector3[cols + 1, rows + 1];
-        var colors = new Color[cols + 1, rows + 1];
-
-        for (int ix = 0; ix <= cols; ix++)
+        const int side = CellsPerTile + 1;
+        var indices = new int[CellsPerTile * CellsPerTile * 6];
+        int n = 0;
+        for (int iz = 0; iz < CellsPerTile; iz++)
         {
-            double wx = ix * dx;
-            for (int iz = 0; iz <= rows; iz++)
+            for (int ix = 0; ix < CellsPerTile; ix++)
             {
-                double wz = iz * dz;
-                var wp = new WorldPos2D(wx, wz);
-                double elev = _map.SampleElevationMeters(wp);
-                float vy = (float)(elev * ElevationVisualScale);
-                verts[ix, iz] = new Vector3((float)wx, vy, (float)wz);
-                colors[ix, iz] = ComputeAtlasColor(wp, elev);
+                int i00 = iz * side + ix;
+                int i10 = i00 + 1;
+                int i01 = i00 + side;
+                int i11 = i01 + 1;
+                indices[n++] = i00; indices[n++] = i10; indices[n++] = i11;
+                indices[n++] = i00; indices[n++] = i11; indices[n++] = i01;
             }
         }
 
-        for (int ix = 0; ix < cols; ix++)
+        for (int tz = 0; tz < TerrainHeightfield.Rows / CellsPerTile; tz++)
         {
-            for (int iz = 0; iz < rows; iz++)
+            for (int tx = 0; tx < TerrainHeightfield.Columns / CellsPerTile; tx++)
             {
-                // Triangle 1
-                AddQuadTri(st, verts[ix, iz], colors[ix, iz],
-                               verts[ix + 1, iz], colors[ix + 1, iz],
-                               verts[ix + 1, iz + 1], colors[ix + 1, iz + 1]);
-                // Triangle 2
-                AddQuadTri(st, verts[ix, iz], colors[ix, iz],
-                               verts[ix + 1, iz + 1], colors[ix + 1, iz + 1],
-                               verts[ix, iz + 1], colors[ix, iz + 1]);
+                var tileOrigin = TerrainHeightfield.VertexPosition(tx * CellsPerTile, tz * CellsPerTile);
+                var vertices = new Vector3[side * side];
+                for (int iz = 0; iz < side; iz++)
+                {
+                    for (int ix = 0; ix < side; ix++)
+                    {
+                        float y = _map.Heightfield.VertexElevation(tx * CellsPerTile + ix, tz * CellsPerTile + iz) * ElevationVisualScale;
+                        vertices[iz * side + ix] = new Vector3((float)(ix * TerrainHeightfield.CellSizeMeters), y, (float)(iz * TerrainHeightfield.CellSizeMeters));
+                    }
+                }
+
+                var arrays = new Godot.Collections.Array();
+                arrays.Resize((int)Mesh.ArrayType.Max);
+                arrays[(int)Mesh.ArrayType.Vertex] = vertices;
+                arrays[(int)Mesh.ArrayType.Index] = indices;
+                var mesh = new ArrayMesh();
+                mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arrays);
+
+                var tile = AddMesh($"Terrain_{tx}_{tz}", mesh, _materials.Terrain);
+                tile.Position = new Vector3((float)tileOrigin.X, 0f, (float)tileOrigin.Z);
+                tile.SetInstanceShaderParameter("tile_origin", new Vector2((float)tileOrigin.X, (float)tileOrigin.Z));
             }
         }
-
-        st.GenerateNormals();
-        var mesh = st.Commit();
-
-        var mat = new StandardMaterial3D
-        {
-            VertexColorUseAsAlbedo = true,
-            Roughness = 0.92f,
-            Metallic = 0.0f
-        };
-
-        _terrainMesh = new MeshInstance3D { Name = "TerrainSurface", Mesh = mesh, MaterialOverride = mat };
-        AddChild(_terrainMesh);
     }
 
-    private Color ComputeAtlasColor(WorldPos2D wp, double elev)
+    private void BuildRoads()
     {
-        var owner = _map.GetTerritoryOwner(wp);
-        double bx = _map.GetBorderX(wp.Z);
-        double distBorder = Math.Abs(wp.X - bx);
-
-        // Hypsometric elevation shading (valley lush green -> hills sage -> alpine stone)
-        float hNorm = (float)Math.Clamp(elev / 240.0, 0.0, 1.0);
-        Color baseTerrain;
-        if (hNorm < 0.25f)
-            baseTerrain = new Color(0.24f, 0.34f, 0.22f).Lerp(new Color(0.30f, 0.40f, 0.25f), hNorm / 0.25f);
-        else if (hNorm < 0.65f)
-            baseTerrain = new Color(0.30f, 0.40f, 0.25f).Lerp(new Color(0.39f, 0.41f, 0.31f), (hNorm - 0.25f) / 0.40f);
-        else
-            baseTerrain = new Color(0.39f, 0.41f, 0.31f).Lerp(new Color(0.56f, 0.57f, 0.58f), (hNorm - 0.65f) / 0.35f);
-
-        // Subtle contour bands for atlas legibility
-        float contour = (float)Math.Abs(Math.Sin(elev * 0.14));
-        if (contour > 0.96f)
-            baseTerrain = baseTerrain.Darkened(0.08f);
-
-        // Subtle political atlas tint for Valdoria (cool blue-green) vs Korsenia (warm ochre-red tint) vs Neutral dark slate
-        if (owner == FactionId.Valdoria)
-            baseTerrain = baseTerrain.Lerp(new Color(0.18f, 0.32f, 0.44f), 0.19f);
-        else if (owner == FactionId.Korsenia)
-            baseTerrain = baseTerrain.Lerp(new Color(0.46f, 0.24f, 0.21f), 0.19f);
-        else
-            baseTerrain = baseTerrain.Darkened(0.35f);
-
-        // Urban footprint concrete shading around settlements
-        foreach (var s in _map.Settlements)
-        {
-            double d = wp.DistanceTo(s.Center);
-            if (d < s.RadiusMeters)
-            {
-                float urbanBlend = (float)(1.0 - d / s.RadiusMeters);
-                baseTerrain = baseTerrain.Lerp(new Color(0.42f, 0.43f, 0.45f), urbanBlend * 0.55f);
-            }
-        }
-
-        // Riverbed darkening near Vorn River
-        if (distBorder < 85.0)
-            baseTerrain = baseTerrain.Lerp(new Color(0.12f, 0.23f, 0.30f), 0.65f);
-
-        return baseTerrain;
-    }
-
-    private void BuildRiverRibbon()
-    {
-        var st = new SurfaceTool();
-        st.Begin(Mesh.PrimitiveType.Triangles);
-        foreach (var river in _map.Rivers)
-            AppendPolylineRibbon(st, SubdividePolyline(river.Points, 120.0), (float)river.WidthMeters, 3.2f);
-        st.GenerateNormals();
-
-        var mat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.11f, 0.34f, 0.54f),
-            Roughness = 0.25f,
-            Metallic = 0.1f,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled
-        };
-        _riverMesh = new MeshInstance3D { Name = "VornRiver", Mesh = st.Commit(), MaterialOverride = mat };
-        AddChild(_riverMesh);
-    }
-
-    private void BuildBorderRibbon()
-    {
-        var st = new SurfaceTool();
-        st.Begin(Mesh.PrimitiveType.Triangles);
-
-        // Contested international border down the Vorn Valley
-        AppendPolylineRibbon(st, SubdividePolyline(_map.BorderLine, 120.0), 46f, 5.2f);
-
-        // Outer national perimeter lines for Valdoria & Korsenia
-        foreach (var country in _map.Countries)
-        {
-            var closed = new List<WorldPos2D>(country.BorderPolygon) { country.BorderPolygon[0] };
-            AppendPolylineRibbon(st, SubdividePolyline(closed, 250.0), 36f, 4.8f);
-        }
-
-        st.GenerateNormals();
-        _borderMat = new StandardMaterial3D
-        {
-            AlbedoColor = new Color(0.96f, 0.26f, 0.22f, 0.92f),
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled
-        };
-        _borderMesh = new MeshInstance3D { Name = "Borders", Mesh = st.Commit(), MaterialOverride = _borderMat };
-        AddChild(_borderMesh);
-    }
-
-    private void BuildHighwaysRibbon()
-    {
-        var st = new SurfaceTool();
-        st.Begin(Mesh.PrimitiveType.Triangles);
         foreach (var road in _map.Roads)
         {
-            var subdivided = SubdividePolyline(road.Points, 120.0);
-            AppendPolylineRibbon(st, subdivided, (float)road.WidthMeters * 2.1f, 3.8f);
+            var buffers = new MeshBuffers();
+            var kind = road.IsHighway ? RibbonMeshBuilder.RoadKind.Highway : RibbonMeshBuilder.RoadKind.MainRoad;
+            RibbonMeshBuilder.AppendRoad(buffers, _map, road.Points, (float)road.WidthMeters, kind, WorldPos2D.Zero);
+            _tacticalOnly.Add(AddMesh($"Road_{road.Id}", buffers.Commit(), _materials.Road));
         }
-        st.GenerateNormals();
 
-        _highwayMat = new StandardMaterial3D
+        var structureMat = new StandardMaterial3D { VertexColorUseAsAlbedo = true, VertexColorIsSrgb = true, Roughness = 0.9f };
+        var (concrete, embankments) = RibbonMeshBuilder.BuildBridges(_map);
+        var bridges = AddMesh("Bridges", concrete, structureMat);
+        bridges.CastShadow = GeometryInstance3D.ShadowCastingSetting.On;
+        _tacticalOnly.Add(bridges);
+
+        var banks = AddMesh("BridgeEmbankments", embankments, _materials.Terrain);
+        banks.SetInstanceShaderParameter("tile_origin", Vector2.Zero);
+        banks.SetInstanceShaderParameter("mesh_relief", 1f);
+        _tacticalOnly.Add(banks);
+    }
+
+    private void BuildAtlasLines()
+    {
+        var river = RibbonMeshBuilder.BuildLine(_map, _map.Rivers.Select(r => r.Points));
+        _atlasRiver = AddMesh("AtlasRiver", river, _materials.CreateAtlasLine(new Color(0.24f, 0.45f, 0.60f),
+            (float)TheaterMap.RiverHalfWidthMeters, 1.9f, priority: 1));
+
+        AddRoadLines("AtlasMainRoads", _map.Roads.Where(r => !r.IsHighway), 5f, 1.0f, new Color(0.93f, 0.90f, 0.80f), 2);
+        AddRoadLines("AtlasHighways", _map.Roads.Where(r => r.IsHighway), 8f, 1.4f, new Color(0.95f, 0.78f, 0.42f), 4);
+
+        // The nations share the river border, so trace it once instead of outlining both country polygons
+        var n = TheaterMap.NationBounds;
+        var borders = new IReadOnlyList<WorldPos2D>[]
         {
-            AlbedoColor = new Color(0.76f, 0.72f, 0.54f, 0.92f),
-            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
-            Roughness = 0.85f,
-            CullMode = BaseMaterial3D.CullModeEnum.Disabled
+            new WorldPos2D[] { new(n.MinX, n.MinZ), new(n.MaxX, n.MinZ), new(n.MaxX, n.MaxZ), new(n.MinX, n.MaxZ), new(n.MinX, n.MinZ) },
+            _map.BorderLine.Where(p => p.Z >= n.MinZ && p.Z <= n.MaxZ).ToList()
         };
-        _highwaysMesh = new MeshInstance3D { Name = "Highways", Mesh = st.Commit(), MaterialOverride = _highwayMat };
-        AddChild(_highwaysMesh);
+        _atlasBorder = AddMesh("AtlasBorders", RibbonMeshBuilder.BuildLine(_map, borders),
+            _materials.CreateAtlasLine(new Color(0.80f, 0.16f, 0.14f, 0.85f), 0f, 1.1f, priority: 6, dashPixels: 15f));
     }
 
-    private static List<WorldPos2D> SubdividePolyline(IReadOnlyList<WorldPos2D> pts, double maxStep)
+    private void AddRoadLines(string name, IEnumerable<RoadPolyline> roads, float halfWidth, float minHalfPixels, Color fill, int priority)
     {
-        var outPts = new List<WorldPos2D>();
-        for (int i = 0; i < pts.Count - 1; i++)
+        var mesh = RibbonMeshBuilder.BuildLine(_map, roads.Select(r => r.Points));
+        _atlasOnly.Add(AddMesh($"{name}Casing", mesh, _materials.CreateAtlasLine(new Color(0.27f, 0.25f, 0.22f), halfWidth * 1.35f, minHalfPixels + 0.9f, priority)));
+        _atlasOnly.Add(AddMesh(name, mesh, _materials.CreateAtlasLine(fill, halfWidth, minHalfPixels, priority + 1)));
+    }
+
+    private MeshInstance3D AddMesh(string name, Mesh mesh, Material material)
+    {
+        var instance = new MeshInstance3D
         {
-            var a = pts[i];
-            var b = pts[i + 1];
-            double dist = a.DistanceTo(b);
-            int steps = Math.Max(1, (int)Math.Ceiling(dist / maxStep));
-            for (int s = 0; s < steps; s++)
-                outPts.Add(WorldPos2D.Lerp(a, b, (double)s / steps));
-        }
-        if (pts.Count > 0) outPts.Add(pts[^1]);
-        return outPts;
-    }
-
-    private void AppendPolylineRibbon(SurfaceTool st, IReadOnlyList<WorldPos2D> pts, float width, float yOffset)
-    {
-        float halfW = width * 0.5f;
-        for (int i = 0; i < pts.Count - 1; i++)
-        {
-            var a = pts[i];
-            var b = pts[i + 1];
-            double dx = b.X - a.X;
-            double dz = b.Z - a.Z;
-            double len = Math.Sqrt(dx * dx + dz * dz);
-            if (len < 1e-3) continue;
-
-            float nx = (float)(-dz / len) * halfW;
-            float nz = (float)(dx / len) * halfW;
-
-            float ya = SampleVisualY(_map, a) + yOffset;
-            float yb = SampleVisualY(_map, b) + yOffset;
-
-            var v0 = new Vector3((float)a.X - nx, ya, (float)a.Z - nz);
-            var v1 = new Vector3((float)a.X + nx, ya, (float)a.Z + nz);
-            var v2 = new Vector3((float)b.X + nx, yb, (float)b.Z + nz);
-            var v3 = new Vector3((float)b.X - nx, yb, (float)b.Z - nz);
-
-            st.AddVertex(v0); st.AddVertex(v1); st.AddVertex(v2);
-            st.AddVertex(v0); st.AddVertex(v2); st.AddVertex(v3);
-        }
-    }
-
-    private static void AddQuadTri(SurfaceTool st, Vector3 a, Color ca, Vector3 b, Color cb, Vector3 c, Color cc)
-    {
-        st.SetColor(ca); st.AddVertex(a);
-        st.SetColor(cb); st.AddVertex(b);
-        st.SetColor(cc); st.AddVertex(c);
+            Name = name,
+            Mesh = mesh,
+            MaterialOverride = material,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+        };
+        AddChild(instance);
+        return instance;
     }
 }

@@ -29,6 +29,12 @@
   - Tactical building traits (`[Flags] BuildingTacticalTrait`: `SniperNest`, `AmmoDepot`, `ForwardBase`)
   - Zig-zag `TrenchSegment` fortifications along the contested Line of Contact (`X ≈ 15,200..16,800 m`).
 
+### Ground & Water Rendering (2026-12-28)
+- **One ground surface**: `TerrainHeightfield` (32 m grid) is both what is drawn and what `SampleVisualY` samples. Never place objects with raw `SampleElevationMeters`; it can differ from the visible triangles.
+- **One river**: test "is this dry?" with `GetRiverSignedDistance`, not `GetBorderX` (the river wanders up to 45 m from the border). The bed is always below `RiverWaterLevelMeters`; unit tests enforce this.
+- **Shaders** (`src/Echelon.Godot/Shaders/`): `terrain` (natural ground at D–E, atlas at A–B, blended at C), `water`, `road`, `atlas_line`. Textures are generated at startup by `MapMaterials`; there are no terrain image files.
+- **Asset imports**: Godot keeps showing old models until `--import` runs with `DOTNET_ROOT` set. `verify_poc.ps1` and `export_windows.ps1` both do this.
+
 ## 4. Order of Battle (OOB) Hierarchy (2020s Demo Force)
 - **2 Factions** (Valdoria, Korsenia)
 - **4 Divisions** (Level A markers) → **12 Brigades** (Level B markers) → **36 Battalions** (Level C markers) → **72 Columns/Clusters** (Level D moving formations) → **~4,320 Individual Tactical Units** (Level E GPU-instanced tanks, self-propelled artillery, IFVs, and infantry squads).
