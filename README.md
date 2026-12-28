@@ -45,7 +45,11 @@ echelon/
 ├── README.md                    # This file (AI Agent Operating Manual)
 ├── Echelon.sln                  # Solution covering Core, Core.Tests, and Godot client
 ├── .knowledge/                  # Cross-agent, cross-LLM persistent memory & specs
+├── assets/
+│   ├── generated/               # [REBUILDABLE] gitignored .glb/.svg outputs (build via tools/build_assets.ps1)
+│   └── external_sync/           # [EXTERNAL-SYNC-REQUIRED] gitignored AI binaries + tracked manifest.json (sync to Google Drive)
 ├── tools/
+│   ├── build_assets.ps1         # Portable Blender 4.5 CLI asset builder (SHA-256 cached) + QA validator
 │   ├── verify_poc.ps1           # Full agent QA: dotnet test + Godot build + Levels A-E PNG capture
 │   └── launch_poc.ps1           # Launches interactive Orthographic 3D POC window
 ├── src/

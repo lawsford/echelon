@@ -10,7 +10,8 @@
 | 2026-12-28 | **Development Model** | **100% AI-Agent-Only** (code + assets) | Owner will not read or write code; every workflow must be CLI-driven, statically checked, and self-verifying. |
 | 2026-12-28 | **Perspective & Camera** | **Orthographic 3D** (locked isometric angle, no rotation in Build 1) | Eliminates 2D Y-sorting bugs, gives terrain elevation + independent turret rotation + crisp isometric readability. |
 | 2026-12-28 | **Game Engine** | **Godot 4 (.NET / C# 8) — Code-First** | Fastest agent compile/test loop (`Echelon.Core` pure C# + `Echelon.Godot` thin renderer), plain-text repo, native glTF 2.0 (`.glb`), MIT license, easy automated screenshot QA. |
-| 2026-12-28 | **Asset Methodology** | **Procedural/Script-First + Selective Generative AI + Unified Shader Palette** | See [`04_AI_ASSET_PIPELINE.md`](./04_AI_ASSET_PIPELINE.md). Guarantees cohesive stylized tactical aesthetic, exact real-world meter scale, and zero broken geometry. |
+| 2026-12-28 | **Asset Methodology** | **Portable Blender 4.5 LTS CLI (`bpy`) + Automated QA** | Installed portably at `%LOCALAPPDATA%\Programs\Blender` (zero UAC). See [`04_AI_ASSET_PIPELINE.md`](./04_AI_ASSET_PIPELINE.md). |
+| 2026-12-28 | **Asset Binary Storage** | **Source-Only in Git + Tagged Local Cache (Future 5 TB Google Drive Sync)** | `assets/generated/` tagged `[REBUILDABLE]` (never backed up); `assets/external_sync/` tagged `[EXTERNAL-SYNC-REQUIRED]` with tracked `SYNC_REQUIRED.md` + `manifest.json` targeting owner's 5 TB Google Drive vault. |
 
 ---
 

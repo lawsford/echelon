@@ -59,6 +59,21 @@ When AI agents generate every asset (models, textures, UI, sounds, animations), 
 
 ---
 
+## Storage & Git Hygiene Architecture (Locked 2026-12-28)
+
+To keep the Git repository lightweight (< 20 MB permanently), binary assets are split into two explicitly tagged `.gitignore`d directories:
+
+| Directory | Tag | Git Tracked | External Backup Required? | Contents & Workflow |
+| :--- | :--- | :--- | :--- | :--- |
+| `assets/generated/` | **`[REBUILDABLE]`** | Only `README.md` (binaries ignored) | **NO** | Deterministic `.glb`, `.svg`, `.png`, `.ogg` rebuilt anytime from `tools/assets/` via `tools/build_assets.ps1` (SHA-256 hash-cached). |
+| `assets/external_sync/` | **`[EXTERNAL-SYNC-REQUIRED]`** | `SYNC_REQUIRED.md` + `manifest.json` (binaries ignored) | **YES — Google Drive Vault** | Non-deterministic AI-generated SFX, seamless terrain textures, and Image-to-3D hero props. Every approved file MUST be registered in `assets/external_sync/manifest.json` (SHA-256 + origin metadata) and synced to the owner's 5 TB Google Drive vault (`Echelon/external_sync/`) via `rclone` or the Antigravity Google Drive plugin before wiping local cache. |
+
+### Local Headless Toolchain (Zero GUI / Zero UAC)
+- **Portable Blender 4.5 LTS CLI**: Installed at `%LOCALAPPDATA%\Programs\Blender` (includes bundled Python + `numpy`).
+- **Build & QA Command**: `powershell -ExecutionPolicy Bypass -File tools\build_assets.ps1`
+
+---
+
 ## Automated Asset QA Gate (Mandatory for Agent-Only Pipelines)
 
 Every asset entering `assets/` must pass `tools/validate_assets.py`:

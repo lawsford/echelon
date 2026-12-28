@@ -23,6 +23,22 @@ venv/
 *.blend1
 *.blend2
 
+# ==============================================================================
+# ASSET DIRECTORIES (Intentional Binary Exclusion — Keep Git Repo Lightweight)
+# ==============================================================================
+# [REBUILDABLE — DO NOT BACK UP / DO NOT SYNC]
+# Deterministic outputs generated from tools/assets/ scripts via tools/build_assets.ps1.
+assets/generated/*
+!assets/generated/README.md
+
+# [EXTERNAL-SYNC-REQUIRED — MUST BE BACKED UP TO EXTERNAL STORAGE (e.g., Google Drive)]
+# Non-deterministic AI-generated binaries (SFX, terrain textures, hero Image-to-3D meshes).
+# Excluded from Git to avoid multi-GB repo bloat, BUT MUST BE SYNCED externally before
+# wiping local cache or switching machines. Tracked metadata lives in manifest.json.
+assets/external_sync/*
+!assets/external_sync/SYNC_REQUIRED.md
+!assets/external_sync/manifest.json
+
 # Test & Visual Harness Artifacts (ephemeral captures)
 artifacts/
 test-results/

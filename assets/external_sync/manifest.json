@@ -1,0 +1,8 @@
+{
+  "schemaVersion": "1.0.0",
+  "storageTag": "EXTERNAL-SYNC-REQUIRED",
+  "targetBackend": "google_drive",
+  "targetRemotePath": "Echelon/external_sync",
+  "notes": "All binaries listed here are gitignored under assets/external_sync/ and must be synced to external storage (Google Drive) once populated.",
+  "assets": []
+}
