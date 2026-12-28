@@ -219,7 +219,7 @@ public class CoreArchitectureTests
     }
 
     [Fact]
-    public void TheaterSimulation_BuildsFullOob_AndRunsLevelECombatWithinPerformanceBudget()
+    public void TheaterSimulation_StartsAtEdges_AdvancesWithAi_AndExpandsDynamicBorders()
     {
         var map = TheaterGenerator.CreateDefaultTheater();
         var sim = new TheaterSimulation(map);
@@ -227,29 +227,88 @@ public class CoreArchitectureTests
         Assert.Equal(4, sim.Divisions.Count);
         Assert.Equal(12, sim.Brigades.Count);
         Assert.Equal(36, sim.Battalions.Count);
+        Assert.Equal(72, sim.Companies.Count);
+        Assert.Equal(216, sim.Platoons.Count);
         Assert.Equal(72, sim.Columns.Count);
-        Assert.True(sim.TotalUnitCount >= 3_500, $"Expected 3,500+ units, got {sim.TotalUnitCount}");
+        Assert.True(sim.TotalUnitCount >= 2_000, $"Expected 2,000+ units, got {sim.TotalUnitCount}");
 
-        var flashBounds = WorldBounds.FromCenterAndSize(map.PrimaryFlashpoint, 700, 500);
+        // Verify hourly GameClock starts at Day 1, 06:00
+        Assert.Equal("DAY 1  06:00  (T+0h)", sim.Clock.FormatHourlyDisplay());
 
-        // Levels A-C: no animations/projectiles
-        sim.Tick(0.05, ZoomLevel.A, map.Bounds);
-        Assert.Empty(sim.ActiveProjectiles);
+        // Time 0: Valdoria starts on the west edge, Korsenia on the east edge, center is unclaimed
+        Assert.All(sim.Divisions.Where(d => d.Faction == FactionId.Valdoria), d => Assert.True(d.Position.X < 6_000.0));
+        Assert.All(sim.Divisions.Where(d => d.Faction == FactionId.Korsenia), d => Assert.True(d.Position.X > 26_000.0));
+        Assert.Equal(FactionId.Neutral, sim.Territory.SampleOwner(map.PrimaryFlashpoint));
 
-        // Level E: projectiles, explosions & unit destruction activate cleanly within frame budget
+        double initialVldPct = sim.Territory.ValdoriaControlPct;
+        double initialKrsPct = sim.Territory.KorseniaControlPct;
+        double initialVldDivX = sim.Divisions.First(d => d.Faction == FactionId.Valdoria).Position.X;
+        double initialKrsDivX = sim.Divisions.First(d => d.Faction == FactionId.Korsenia).Position.X;
+
+        // Simulate 10 operational hours in 0.1h increments (100 ticks) within frame budget
         var sw = Stopwatch.StartNew();
-        bool sawProjectiles = false;
-        bool sawExplosions = false;
-        for (int step = 0; step < 180; step++) // 9 simulated seconds
+        for (int step = 0; step < 100; step++)
         {
-            sim.Tick(0.05, ZoomLevel.E, flashBounds);
-            if (sim.ActiveProjectiles.Count > 0) sawProjectiles = true;
-            if (sim.ActiveExplosions.Count > 0) sawExplosions = true;
+            double dtH = sim.Clock.AdvanceSimulatedHours(0.1);
+            sim.TickSimulatedHours(dtH, ZoomLevel.A, map.Bounds);
         }
         sw.Stop();
 
-        Assert.True(sawProjectiles, "Expected live projectiles firing at Level E flashpoint.");
-        Assert.True(sawExplosions, "Expected projectile impacts/explosions at Level E flashpoint.");
-        Assert.True(sw.ElapsedMilliseconds < 1_000, $"180 ticks took {sw.ElapsedMilliseconds}ms, exceeding POC budget.");
+        double afterVldDivX = sim.Divisions.First(d => d.Faction == FactionId.Valdoria).Position.X;
+        double afterKrsDivX = sim.Divisions.First(d => d.Faction == FactionId.Korsenia).Position.X;
+
+        Assert.True(afterVldDivX > initialVldDivX + 2_000.0, "Valdoria AI should advance eastward.");
+        Assert.True(afterKrsDivX < initialKrsDivX - 2_000.0, "Korsenia AI should advance westward.");
+        Assert.True(sim.Territory.ValdoriaControlPct > initialVldPct + 10.0, "Valdoria dynamic border should expand.");
+        Assert.True(sim.Territory.KorseniaControlPct > initialKrsPct + 10.0, "Korsenia dynamic border should expand.");
+        Assert.Equal("DAY 1  16:00  (T+10h)", sim.Clock.FormatHourlyDisplay());
+        Assert.True(sw.ElapsedMilliseconds < 1_000, $"100 AI/territory ticks took {sw.ElapsedMilliseconds}ms, exceeding budget.");
+    }
+
+    [Fact]
+    public void MovementModel_EnforcesUnitType_FormationSize_AndTerrainSpeedDifferences()
+    {
+        var map = TheaterGenerator.CreateDefaultTheater();
+        var highwayPt = map.Roads.First(r => r.IsHighway).Points[2];
+        var railPt = map.Rails[0].Points[2];
+
+        // 1. Unit category speeds: Infantry < Artillery < Tank < IFV
+        Assert.True(MovementModel.GetUnitBaseSpeedKmh(UnitCategory.InfantrySquad) < MovementModel.GetUnitBaseSpeedKmh(UnitCategory.Artillery));
+        Assert.True(MovementModel.GetUnitBaseSpeedKmh(UnitCategory.Artillery) < MovementModel.GetUnitBaseSpeedKmh(UnitCategory.Tank));
+        Assert.True(MovementModel.GetUnitBaseSpeedKmh(UnitCategory.Tank) < MovementModel.GetUnitBaseSpeedKmh(UnitCategory.Ifv));
+
+        // 2. Formation size penalty: larger battalion is strictly slower than smaller battalion
+        var smallBn = MovementModel.EvaluateSpeed(map, highwayPt, UnitCategory.Tank, battalionUnitCount: 24);
+        var largeBn = MovementModel.EvaluateSpeed(map, highwayPt, UnitCategory.Tank, battalionUnitCount: 96);
+        Assert.True(largeBn.EffectiveKmh < smallBn.EffectiveKmh * 0.75, $"Large bn ({largeBn.EffectiveKmh:F1}) should be slower than small bn ({smallBn.EffectiveKmh:F1}).");
+
+        // 3. Terrain/infrastructure speed ordering: Rail > Highway > Plains > Forest > RiverFord
+        Assert.Equal(TerrainSurfaceType.Rail, MovementModel.EvaluateSurface(map, railPt));
+        Assert.Equal(TerrainSurfaceType.Highway, MovementModel.EvaluateSurface(map, highwayPt));
+        Assert.True(MovementModel.GetTerrainSpeedMultiplier(TerrainSurfaceType.Rail, UnitCategory.Tank)
+                  > MovementModel.GetTerrainSpeedMultiplier(TerrainSurfaceType.Highway, UnitCategory.Tank));
+        Assert.True(MovementModel.GetTerrainSpeedMultiplier(TerrainSurfaceType.Highway, UnitCategory.Tank)
+                  > MovementModel.GetTerrainSpeedMultiplier(TerrainSurfaceType.Plains, UnitCategory.Tank));
+        Assert.True(MovementModel.GetTerrainSpeedMultiplier(TerrainSurfaceType.Plains, UnitCategory.Tank)
+                  > MovementModel.GetTerrainSpeedMultiplier(TerrainSurfaceType.Forest, UnitCategory.Tank));
+        Assert.True(MovementModel.GetTerrainSpeedMultiplier(TerrainSurfaceType.Forest, UnitCategory.Tank)
+                  > MovementModel.GetTerrainSpeedMultiplier(TerrainSurfaceType.RiverFord, UnitCategory.Tank));
+    }
+
+    [Fact]
+    public void Structures_StartUnconverted_WithComposableEligibleProperties()
+    {
+        var map = TheaterGenerator.CreateDefaultTheater();
+        var bruckenfeld = map.Settlements.First(s => s.Id == "vld_bruckenfeld");
+        var streamer = new ChunkStreamer(map);
+        streamer.Update(WorldBounds.FromCenterAndSize(bruckenfeld.Center, 800, 800), streamingEnabled: true);
+
+        var buildings = streamer.LoadedChunks.Values.SelectMany(c => c.Buildings).ToList();
+        Assert.NotEmpty(buildings);
+        Assert.All(buildings, b => Assert.Equal(BuildingConversionTrait.None, b.ActiveConversions));
+        Assert.Contains(buildings, b => b.EligibleConversions.HasFlag(BuildingConversionTrait.ReinforceableShelter));
+        Assert.Contains(buildings, b => b.EligibleConversions.HasFlag(BuildingConversionTrait.CommsAndEwRelay));
+        Assert.Contains(buildings, b => b.EligibleConversions.HasFlag(BuildingConversionTrait.VehicleConcealmentBay));
+        Assert.Contains(buildings, b => b.EligibleConversions.HasFlag(BuildingConversionTrait.FieldMedicalCamp));
     }
 }

@@ -4,6 +4,8 @@ render_mode diffuse_burley, specular_schlick_ggx;
 
 // R = visual height (m), G = signed distance to river centerline (m), B = urban cover, A = forest cover
 uniform sampler2D field_tex : filter_linear, repeat_disable;
+// R = dynamic territorial control in [-1.0 (Valdoria) .. 0.0 (Unclaimed) .. +1.0 (Korsenia)]
+uniform sampler2D control_tex : filter_linear, repeat_disable;
 uniform sampler2D noise_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D detail_normal_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 
@@ -231,11 +233,36 @@ void fragment() {
 	vec2 inset = min(world_xz - nation_rect.xy, nation_rect.zw - world_xz);
 	float nation_dist = min(inset.x, inset.y);
 	float inside = smoothstep(-20.0, 20.0, nation_dist);
-	vec3 faction_color = field.g < 0.0 ? srgb(0.27, 0.47, 0.74) : srgb(0.76, 0.35, 0.29);
-	float glow = 0.13 + 0.34 * exp(-min(nation_dist, river_dist) / 620.0);
-	atlas = mix(atlas, faction_color, glow * inside);
+
+	// Dynamic territorial control & advancing combat line from control_tex (-1 = Valdoria, 0 = Unclaimed, +1 = Korsenia)
+	vec2 ctrl_uv = clamp(world_xz / theater_size, vec2(0.0), vec2(1.0));
+	float ctrl = texture(control_tex, ctrl_uv).r;
+	float vld_claim = smoothstep(-0.14, -0.34, ctrl) * inside;
+	float krs_claim = smoothstep(0.14, 0.34, ctrl) * inside;
+	vec3 vld_col = srgb(0.24, 0.48, 0.80);
+	vec3 krs_col = srgb(0.80, 0.30, 0.25);
+
+	// Crisp dynamic border edge along the front of each advancing zone of control
+	float ctrl_fw = max(fwidth(ctrl), mix(0.004, 0.022, atlas_blend));
+	float vld_edge = smoothstep(ctrl_fw * 2.2, 0.0, abs(ctrl + 0.22)) * inside;
+	float krs_edge = smoothstep(ctrl_fw * 2.2, 0.0, abs(ctrl - 0.22)) * inside;
+	// Active combat line where Valdoria & Korsenia directly clash (high gradient across 0)
+	float ctrl_grad = length(vec2(dFdx(ctrl), dFdy(ctrl)));
+	float combat_clash = smoothstep(0.06, 0.22, ctrl_grad) * smoothstep(0.32, 0.0, abs(ctrl)) * inside;
+
+	atlas = mix(atlas, vld_col, 0.26 * vld_claim);
+	atlas = mix(atlas, krs_col, 0.26 * krs_claim);
+	atlas = mix(atlas, srgb(0.36, 0.72, 1.0), vld_edge * 0.80);
+	atlas = mix(atlas, srgb(1.0, 0.36, 0.30), krs_edge * 0.80);
+	atlas = mix(atlas, srgb(1.0, 0.82, 0.22), combat_clash * 0.90);
 	atlas = mix(vec3(dot(atlas, vec3(0.30, 0.55, 0.15))) * 0.50, atlas, inside);
 	ground = mix(ground, atlas, atlas_blend);
+
+	// Keep a crisp dynamic frontline ribbon at Level D, fading out at street-level Level E so urban ground stays natural
+	float tac_line = (1.0 - atlas_blend) * smoothstep(0.45, 1.8, meters_per_pixel) * 0.42;
+	ground = mix(ground, srgb(0.32, 0.68, 1.0), vld_edge * tac_line);
+	ground = mix(ground, srgb(0.98, 0.34, 0.28), krs_edge * tac_line);
+	ground = mix(ground, srgb(1.0, 0.80, 0.22), combat_clash * tac_line * 1.4);
 
 	vec2 rim = min(world_xz, theater_size - world_xz);
 	float map_fade = smoothstep(0.0, 700.0, min(rim.x, rim.y));

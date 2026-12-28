@@ -20,52 +20,144 @@ public enum UnitCategory
     InfantrySquad
 }
 
-public sealed record DivisionNode(
-    string Id,
-    string Name,
-    string Designation,
-    FactionId Faction,
-    UnitBranch Branch,
-    WorldPos2D Position,
-    IReadOnlyList<string> BrigadeIds);
+public enum AiOrderState
+{
+    AdvancingToContact,
+    EngagedOnFrontline
+}
 
-public sealed record BrigadeNode(
-    string Id,
-    string Name,
-    string Designation,
-    string DivisionId,
-    FactionId Faction,
-    UnitBranch Branch,
-    WorldPos2D Position,
-    IReadOnlyList<string> BattalionIds);
+public sealed class DivisionNode
+{
+    public string Id { get; }
+    public string Name { get; }
+    public string Designation { get; }
+    public FactionId Faction { get; }
+    public UnitBranch Branch { get; }
+    public WorldPos2D Position { get; set; }
+    public IReadOnlyList<int> BrigadeIndices { get; }
 
-public sealed record BattalionNode(
-    string Id,
-    string Name,
-    string BrigadeId,
-    FactionId Faction,
-    UnitBranch Branch,
-    WorldPos2D Position);
+    public DivisionNode(string id, string name, string designation, FactionId faction, UnitBranch branch,
+        WorldPos2D position, IReadOnlyList<int> brigadeIndices)
+    {
+        Id = id; Name = name; Designation = designation; Faction = faction;
+        Branch = branch; Position = position; BrigadeIndices = brigadeIndices;
+    }
+}
+
+public sealed class BrigadeNode
+{
+    public string Id { get; }
+    public string Name { get; }
+    public string Designation { get; }
+    public int DivisionIndex { get; }
+    public FactionId Faction { get; }
+    public UnitBranch Branch { get; }
+    public WorldPos2D Position { get; set; }
+    public IReadOnlyList<int> BattalionIndices { get; }
+
+    public BrigadeNode(string id, string name, string designation, int divisionIndex, FactionId faction,
+        UnitBranch branch, WorldPos2D position, IReadOnlyList<int> battalionIndices)
+    {
+        Id = id; Name = name; Designation = designation; DivisionIndex = divisionIndex;
+        Faction = faction; Branch = branch; Position = position; BattalionIndices = battalionIndices;
+    }
+}
+
+public sealed class BattalionNode
+{
+    public string Id { get; }
+    public string Name { get; }
+    public int DivisionIndex { get; }
+    public int BrigadeIndex { get; }
+    public FactionId Faction { get; }
+    public UnitBranch Branch { get; }
+    public UnitCategory PrimaryCategory { get; }
+    public WorldPos2D Position { get; set; }
+    public int TotalUnitCount { get; }
+    public IReadOnlyList<int> CompanyIndices { get; }
+    public AiOrderState AiState { get; set; } = AiOrderState.AdvancingToContact;
+    public MovementSpeedBreakdown LastSpeed { get; set; }
+    public double HeadingRadians { get; set; }
+
+    public BattalionNode(string id, string name, int divisionIndex, int brigadeIndex, FactionId faction,
+        UnitBranch branch, UnitCategory primaryCategory, WorldPos2D position, int totalUnitCount,
+        IReadOnlyList<int> companyIndices)
+    {
+        Id = id; Name = name; DivisionIndex = divisionIndex; BrigadeIndex = brigadeIndex;
+        Faction = faction; Branch = branch; PrimaryCategory = primaryCategory;
+        Position = position; TotalUnitCount = totalUnitCount; CompanyIndices = companyIndices;
+    }
+}
+
+public sealed class CompanyNode
+{
+    public string Id { get; }
+    public string Name { get; }
+    public int DivisionIndex { get; }
+    public int BrigadeIndex { get; }
+    public int BattalionIndex { get; }
+    public FactionId Faction { get; }
+    public UnitCategory PrimaryCategory { get; }
+    public WorldPos2D Position { get; set; }
+    public int UnitCount { get; }
+    public IReadOnlyList<int> PlatoonIndices { get; }
+
+    public CompanyNode(string id, string name, int divisionIndex, int brigadeIndex, int battalionIndex,
+        FactionId faction, UnitCategory primaryCategory, WorldPos2D position, int unitCount,
+        IReadOnlyList<int> platoonIndices)
+    {
+        Id = id; Name = name; DivisionIndex = divisionIndex; BrigadeIndex = brigadeIndex;
+        BattalionIndex = battalionIndex; Faction = faction; PrimaryCategory = primaryCategory;
+        Position = position; UnitCount = unitCount; PlatoonIndices = platoonIndices;
+    }
+}
+
+public sealed class PlatoonNode
+{
+    public string Id { get; }
+    public string Name { get; }
+    public int DivisionIndex { get; }
+    public int BrigadeIndex { get; }
+    public int BattalionIndex { get; }
+    public int CompanyIndex { get; }
+    public FactionId Faction { get; }
+    public UnitCategory Category { get; }
+    public WorldPos2D Position { get; set; }
+    public int UnitStartIndex { get; }
+    public int UnitCount { get; }
+
+    public PlatoonNode(string id, string name, int divisionIndex, int brigadeIndex, int battalionIndex,
+        int companyIndex, FactionId faction, UnitCategory category, WorldPos2D position,
+        int unitStartIndex, int unitCount)
+    {
+        Id = id; Name = name; DivisionIndex = divisionIndex; BrigadeIndex = brigadeIndex;
+        BattalionIndex = battalionIndex; CompanyIndex = companyIndex; Faction = faction;
+        Category = category; Position = position; UnitStartIndex = unitStartIndex; UnitCount = unitCount;
+    }
+}
 
 /// <summary>
-/// Level D visual aggregate: an advancing tank column or infantry unit cluster.
+/// Level D visual aggregate corresponding 1:1 with a Company moving along the terrain/roads.
 /// </summary>
 public sealed class ColumnCluster
 {
     public string Id { get; }
-    public string BattalionId { get; }
+    public int BattalionIndex { get; }
+    public int CompanyIndex { get; }
     public FactionId Faction { get; }
     public UnitCategory PrimaryCategory { get; }
     public WorldPos2D HomePos { get; }
     public WorldPos2D CurrentPos { get; set; }
     public double HeadingRadians { get; set; }
-    public double PatrolPhase { get; set; }
     public int UnitStartIndex { get; }
     public int UnitCount { get; }
+    public MovementSpeedBreakdown LastSpeed { get; set; }
+    public AiOrderState AiState { get; set; } = AiOrderState.AdvancingToContact;
 
     public ColumnCluster(
         string id,
-        string battalionId,
+        int battalionIndex,
+        int companyIndex,
         FactionId faction,
         UnitCategory primaryCategory,
         WorldPos2D homePos,
@@ -74,7 +166,8 @@ public sealed class ColumnCluster
         int unitCount)
     {
         Id = id;
-        BattalionId = battalionId;
+        BattalionIndex = battalionIndex;
+        CompanyIndex = companyIndex;
         Faction = faction;
         PrimaryCategory = primaryCategory;
         HomePos = homePos;
@@ -86,13 +179,20 @@ public sealed class ColumnCluster
 }
 
 /// <summary>
-/// Data-oriented Level E individual tactical unit (stored in a flat array for cache-friendly updates & GPU instancing).
+/// Data-oriented Level E individual tactical unit stored in a flat array for fast updates & GPU instancing.
 /// </summary>
 public struct TacticalUnit
 {
     public int Id;
     public FactionId Faction;
     public UnitCategory Category;
+    public int DivisionIndex;
+    public int BrigadeIndex;
+    public int BattalionIndex;
+    public int CompanyIndex;
+    public int PlatoonIndex;
+    public int ColumnIndex;
+    public WorldPos2D OffsetInCompany;
     public WorldPos2D HomePos;
     public WorldPos2D Position;
     public float HeadingRadians;

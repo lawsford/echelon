@@ -30,10 +30,10 @@ public partial class EchelonBootstrap : Node3D
     private MicroChunkRenderer _microChunks = null!;
     private OobAndCombatRenderer _combat = null!;
     private TacticalOverlayHud _hud = null!;
+    private InspectorHud _inspector = null!;
     private StartMenuUi _startMenu = null!;
 
     private bool _inGame;
-    private bool _paused;
     private bool _dragging;
     private Vector2 _lastMousePos;
     private ZoomLevel _lastLevelForChunks = ZoomLevel.A;
@@ -63,7 +63,7 @@ public partial class EchelonBootstrap : Node3D
 
         _map = TheaterGenerator.CreateDefaultTheater();
         _streamer = new ChunkStreamer(_map);
-        _sim = new TheaterSimulation(_map) { FreezeLevelEAnimations = true }; // Level E combat anims frozen for buildings visual pass
+        _sim = new TheaterSimulation(_map) { FreezeCombatVfx = true }; // Movement, AI & dynamic borders live; Level E explosion VFX frozen
         _zoom = new ZoomController(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0, _map.Bounds);
 
         SetupEnvironmentAndLighting();
@@ -81,6 +81,10 @@ public partial class EchelonBootstrap : Node3D
         _hud = new TacticalOverlayHud(_map, _sim, _zoom, _streamer, _microChunks, _combat, _camera);
         _hud.Visible = false;
         canvasLayer.AddChild(_hud);
+
+        _inspector = new InspectorHud(_map, _sim, _audio, pos => _zoom.SetView(pos, _zoom.ViewWidthMeters));
+        _inspector.Visible = false;
+        canvasLayer.AddChild(_inspector);
 
         _startMenu = new StartMenuUi(_settings, _audio, Enter1v1Match, () => GetTree().Quit(0));
         canvasLayer.AddChild(_startMenu);
@@ -104,6 +108,8 @@ public partial class EchelonBootstrap : Node3D
         _inGame = false;
         _dragging = false;
         _hud.Visible = false;
+        _inspector.Visible = false;
+        _inspector.ClearSelection();
         _startMenu.ShowMain();
         _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0);
         if (_captureOutDir == null)
@@ -114,9 +120,11 @@ public partial class EchelonBootstrap : Node3D
     {
         // Spin up the fixed 1v1 theater directly with no extra prompts or options
         _inGame = true;
-        _paused = false;
+        _sim.Clock.IsPaused = false;
         _startMenu.HideMenu();
         _hud.Visible = true;
+        _inspector.Visible = true;
+        _inspector.ClearSelection();
         _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0);
         _lastAudioZoomLevel = _zoom.ActiveLevel;
         if (_captureOutDir == null)
@@ -217,7 +225,9 @@ public partial class EchelonBootstrap : Node3D
                 case Key.Key3: _zoom.SetView(_map.PrimaryFlashpoint, 3_600.0); break;
                 case Key.Key4: _zoom.SetView(_map.PrimaryFlashpoint.Offset(-420, -40), 760.0); break;
                 case Key.Key5: _zoom.SetView(_map.PrimaryFlashpoint.Offset(-500, -50), 210.0); break;
-                case Key.Space: _paused = !_paused; _audio.PlayUiClick(); break;
+                case Key.Space: _sim.Clock.IsPaused = !_sim.Clock.IsPaused; _audio.PlayUiClick(); break;
+                case Key.Equal: _sim.Clock.SetSpeedPreset(_sim.Clock.SpeedPresetIndex + 1); _audio.PlayUiClick(); break;
+                case Key.Minus: _sim.Clock.SetSpeedPreset(_sim.Clock.SpeedPresetIndex - 1); _audio.PlayUiClick(); break;
             }
         }
 
@@ -225,7 +235,11 @@ public partial class EchelonBootstrap : Node3D
 
         if (@event is InputEventMouseButton mb)
         {
-            if (mb.ButtonIndex == MouseButton.WheelUp && mb.Pressed)
+            if (mb.ButtonIndex == MouseButton.Left && mb.Pressed && !_inspector.IsScreenPointOverUi(mb.Position))
+            {
+                HandleLeftClickInspect(mb.Position);
+            }
+            else if (mb.ButtonIndex == MouseButton.WheelUp && mb.Pressed)
             {
                 var anchor = ScreenToWorldGround(mb.Position);
                 _zoom.ApplyLogarithmicZoom(1.0, anchor);
@@ -261,7 +275,7 @@ public partial class EchelonBootstrap : Node3D
         if (_inGame)
         {
             HandleKeyboardPan(delta);
-            SyncCameraAndWorld(_paused ? 0.0 : delta);
+            SyncCameraAndWorld(delta);
             UpdateGameplayAudioFeedback();
         }
         else
@@ -279,7 +293,7 @@ public partial class EchelonBootstrap : Node3D
             _audio.PlayZoomTick((int)curLevel);
         }
 
-        if (curLevel == ZoomLevel.E && !_paused)
+        if (curLevel == ZoomLevel.E && !_sim.Clock.IsPaused)
         {
             double now = Time.GetTicksMsec() * 0.001;
             int projCount = _sim.ActiveProjectiles.Count;
@@ -377,7 +391,7 @@ public partial class EchelonBootstrap : Node3D
         var visibleBounds = _zoom.ComputeVisibleBounds(aspect);
         _sun.ShadowEnabled = tactical;
         _sun.DirectionalShadowMaxDistance = _camera.Far;
-        _materials.Sync(_zoom, (float)(_zoom.ViewWidthMeters / Math.Max(1f, vpSize.X)));
+        _materials.Sync(_zoom, (float)(_zoom.ViewWidthMeters / Math.Max(1f, vpSize.X)), _sim.Territory);
         _terrain.SyncOriginAndZoom(_zoom.FocusWorld, _zoom);
 
         bool chunksChanged = _streamer.Update(visibleBounds, _zoom.StreamMicroChunks);
@@ -393,7 +407,113 @@ public partial class EchelonBootstrap : Node3D
 
         _combat.UpdateVisuals(_zoom.FocusWorld, visibleBounds, _zoom);
         if (_hud.Visible)
+        {
+            _hud.SelectedWorldPos = _inspector.GetSelectedWorldPos();
             _hud.QueueRedraw();
+            _inspector.RefreshLiveReadouts();
+        }
+    }
+
+    private void HandleLeftClickInspect(Vector2 screenPos)
+    {
+        var level = _zoom.ActiveLevel;
+
+        // 1. Levels A-C: Pick nearest visible NATO APP-6 marker on screen
+        if (level == ZoomLevel.A && TryPickClosestScreenMarker(_sim.Divisions.Count, i => _sim.Divisions[i].Position, screenPos, 34f, out int divIdx))
+        {
+            _audio.PlayUiClick();
+            _inspector.Select(new TacticalSelection(SelectionKind.Division, divIdx));
+            return;
+        }
+        if (level == ZoomLevel.B && TryPickClosestScreenMarker(_sim.Brigades.Count, i => _sim.Brigades[i].Position, screenPos, 30f, out int bdeIdx))
+        {
+            _audio.PlayUiClick();
+            _inspector.Select(new TacticalSelection(SelectionKind.Brigade, bdeIdx));
+            return;
+        }
+        if (level == ZoomLevel.C && TryPickClosestScreenMarker(_sim.Battalions.Count, i => _sim.Battalions[i].Position, screenPos, 28f, out int bnIdx))
+        {
+            _audio.PlayUiClick();
+            _inspector.Select(new TacticalSelection(SelectionKind.Battalion, bnIdx));
+            return;
+        }
+
+        // 2. Levels D-E: Pick unit/column first, then building under cursor
+        var worldHit = ScreenToWorldGround(screenPos);
+        if (level == ZoomLevel.D)
+        {
+            int bestCol = -1;
+            double bestDist = 75.0;
+            for (int i = 0; i < _sim.Columns.Count; i++)
+            {
+                double d = _sim.Columns[i].CurrentPos.DistanceTo(worldHit);
+                if (d < bestDist) { bestDist = d; bestCol = i; }
+            }
+            if (bestCol >= 0)
+            {
+                _audio.PlayUiClick();
+                _inspector.Select(new TacticalSelection(SelectionKind.Company, _sim.Columns[bestCol].CompanyIndex));
+                return;
+            }
+        }
+        else if (level == ZoomLevel.E)
+        {
+            int bestUnit = -1;
+            double bestDist = 16.0;
+            var units = _sim.Units;
+            for (int i = 0; i < units.Length; i++)
+            {
+                double d = units[i].Position.DistanceTo(worldHit);
+                if (d < bestDist) { bestDist = d; bestUnit = i; }
+            }
+            if (bestUnit >= 0)
+            {
+                _audio.PlayUiClick();
+                _inspector.Select(new TacticalSelection(SelectionKind.Unit, bestUnit));
+                return;
+            }
+        }
+
+        // 3. Pick Building at Levels D & E
+        if (level >= ZoomLevel.D)
+        {
+            BuildingInstance? bestBldg = null;
+            double bestDist = 20.0;
+            foreach (var chunk in _streamer.LoadedChunks.Values)
+            {
+                foreach (var b in chunk.Buildings)
+                {
+                    double d = b.Position.DistanceTo(worldHit);
+                    if (d < bestDist) { bestDist = d; bestBldg = b; }
+                }
+            }
+            if (bestBldg != null)
+            {
+                _audio.PlayUiClick();
+                _inspector.Select(new TacticalSelection(SelectionKind.Building, -1, bestBldg));
+                return;
+            }
+        }
+
+        _inspector.ClearSelection();
+    }
+
+    private bool TryPickClosestScreenMarker(int count, Func<int, WorldPos2D> getPos, Vector2 screenPos, float maxPx, out int bestIndex)
+    {
+        bestIndex = -1;
+        float best = maxPx;
+        for (int i = 0; i < count; i++)
+        {
+            var wp = getPos(i);
+            float y = TerrainAtlasRenderer.SampleVisualY(_map, wp) + 8f;
+            var local = FloatingOrigin.ToLocal(wp, _zoom.FocusWorld, y);
+            var pt3 = new Vector3(local.X, local.Y, local.Z);
+            if (_camera.IsPositionBehind(pt3)) continue;
+            var sp = _camera.UnprojectPosition(pt3);
+            float d = sp.DistanceTo(screenPos);
+            if (d < best) { best = d; bestIndex = i; }
+        }
+        return bestIndex >= 0;
     }
 
     private void PositionForCaptureStage(int stage)
@@ -403,65 +523,84 @@ public partial class EchelonBootstrap : Node3D
             case 0: // Start Menu (Main)
                 _inGame = false;
                 _hud.Visible = false;
+                _inspector.Visible = false;
                 _startMenu.ShowMain();
                 _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0);
                 break;
-            case 1: // Start Menu (Settings)
-                _inGame = false;
-                _hud.Visible = false;
-                _startMenu.ShowSettings();
-                _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0);
-                break;
-            case 2: // Level A
+            case 1: // T+0h Level A: Armies & dynamic borders start at the outer theater edges!
                 _inGame = true;
                 _startMenu.HideMenu();
                 _hud.Visible = true;
+                _inspector.Visible = true;
+                _inspector.ClearSelection();
                 _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0);
                 break;
-            case 3: // Level B
-                _zoom.SetView(_map.PrimaryFlashpoint.Offset(0, -300), 10_500.0);
+            case 2: // T+3h Level A: Both AI armies rolling inward across unclaimed center!
+                AdvanceSimForCapture(3.0);
+                _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0);
                 break;
-            case 4: // Level C
-                _zoom.SetView(_map.PrimaryFlashpoint, 3_600.0);
+            case 3: // T+9h Level A: Armies meet along the dynamic frontline + Unit Hierarchy Inspector open!
+                AdvanceSimForCapture(6.0);
+                _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0);
+                _inspector.Select(new TacticalSelection(SelectionKind.Unit, 0));
                 break;
-            case 5: // Level D: Bruckenfeld European urban blocks + river crossing
-                _zoom.SetView(_map.PrimaryFlashpoint.Offset(-420, -40), 760.0);
+            case 4: // Level D: Advancing column on terrain/highway + Company/Unit Hierarchy Inspector open!
+                _zoom.SetView(_sim.Columns[0].CurrentPos, 850.0);
+                _inspector.Select(new TacticalSelection(SelectionKind.Unit, _sim.Columns[0].UnitStartIndex));
                 break;
-            case 6: // Level E: Close-up of Bruckenfeld town center showcasing all 9 PBR reference buildings + shadows + SSAO
+            case 5: // Level E: Bruckenfeld downtown + Building Hierarchy Inspector open (showing 7 conversion traits!)
                 _zoom.SetView(_map.PrimaryFlashpoint.Offset(-500, -50), 210.0);
-                break;
-            case 7: // Level D: Vorn River crossing, banks, woodland and farmland
-                _zoom.SetView(_map.PrimaryFlashpoint.Offset(60, 120), 1_050.0);
-                break;
-            case 8: // Level E: Highway bridge and water surface up close
-                _zoom.SetView(_map.PrimaryFlashpoint.Offset(35, 20), 260.0);
-                break;
-            case 9: // Level D: Alderburg Airbase runway, taxiway & hangars
-                _zoom.SetView(new WorldPos2D(8_900, 6_200), 820.0);
+                SyncCameraAndWorld(0.0);
+                BuildingInstance? sampleBldg = null;
+                foreach (var ch in _streamer.LoadedChunks.Values)
+                {
+                    foreach (var b in ch.Buildings)
+                    {
+                        if (b.Archetype == BuildingArchetype.CivicTownHall || b.Archetype == BuildingArchetype.CornerMansardL)
+                        {
+                            sampleBldg = b;
+                            break;
+                        }
+                    }
+                    if (sampleBldg != null) break;
+                }
+                if (sampleBldg != null)
+                    _inspector.Select(new TacticalSelection(SelectionKind.Building, -1, sampleBldg));
                 break;
         }
-        SyncCameraAndWorld(0.016);
+        SyncCameraAndWorld(0.0);
+    }
+
+    private void AdvanceSimForCapture(double totalHours)
+    {
+        const double step = 0.1;
+        int steps = (int)Math.Round(totalHours / step);
+        for (int i = 0; i < steps; i++)
+        {
+            double dh = _sim.Clock.AdvanceSimulatedHours(step);
+            _sim.TickSimulatedHours(dh, ZoomLevel.A, _map.Bounds);
+        }
     }
 
     private void RunAutomatedVisualCaptureStep()
     {
-        SyncCameraAndWorld(0.016);
+        SyncCameraAndWorld(0.0);
         _captureWarmupFrames++;
         if (_captureWarmupFrames < CaptureFramesPerStage) return;
 
-        string[] names = { "menu_main", "menu_settings", "level_A", "level_B", "level_C", "level_D", "level_E", "level_D_river", "level_E_river", "level_D_airbase" };
+        string[] names = { "menu_main", "mech_t0_edges", "mech_t3_advancing", "mech_t9_frontline_unit_hier", "mech_levelD_march", "mech_levelE_bldg_hier" };
         string outPath = Path.Combine(_captureOutDir!, $"{names[_captureStage]}.png");
         var img = GetViewport().GetTexture().GetImage();
         img.SavePng(outPath);
 
-        GD.Print($"[POC-CAPTURE] Saved {names[_captureStage]}.png | InGame={_inGame} | Level={_zoom.ActiveLevel} | Scale={_zoom.ViewWidthMeters:F0}m | Chunks={_streamer.LoadedCount} | Bldgs={_microChunks.RenderedBuildings} | Trenches={_microChunks.RenderedTrenches} | Proj={_sim.ActiveProjectiles.Count} | GpuMs={RenderingServer.ViewportGetMeasuredRenderTimeGpu(GetViewport().GetViewportRid()):F1}");
+        GD.Print($"[POC-CAPTURE] Saved {names[_captureStage]}.png | Clock={_sim.Clock.FormatHourlyDisplay()} | VLD={_sim.Territory.ValdoriaControlPct:F1}% | KRS={_sim.Territory.KorseniaControlPct:F1}% | Level={_zoom.ActiveLevel} | Bldgs={_microChunks.RenderedBuildings}");
 
         _captureStage++;
         _captureWarmupFrames = 0;
 
         if (_captureStage >= names.Length)
         {
-            GD.Print("[POC-CAPTURE] All menu and zoom level captures completed successfully.");
+            GD.Print("[POC-CAPTURE] All mechanics demo views captured successfully.");
             GetTree().Quit(0);
             return;
         }

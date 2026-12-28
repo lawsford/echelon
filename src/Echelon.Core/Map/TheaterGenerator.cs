@@ -188,12 +188,27 @@ public static class TheaterGenerator
         for (int i = 0; i < roads.Count; i++)
             roads[i] = roads[i] with { Points = RoundCorners(roads[i].Points) };
 
+        // Strategic Rail Corridors (faster operational deployment speed)
+        var rails = new List<RailPolyline>
+        {
+            new("rail_main", "Trans-Vorn Strategic Railway", 8.0, RoundCorners(new WorldPos2D[]
+            {
+                new(2_350, 8_800),
+                new(7_200, 8_400),
+                new(12_800, 8_750),
+                new(tempMap.GetBorderX(9_050), 9_050),
+                new(19_400, 9_500),
+                new(24_800, 11_400),
+                new(29_650, 11_600)
+            }))
+        };
+
         var rivers = new List<RiverPolyline>
         {
             new("river_vorn", "Vorn River", TheaterMap.RiverHalfWidthMeters * 2.0, riverPoints)
         };
 
-        return new TheaterMap(seed, bounds, countries, settlements, districts, installations, roads, rivers, borderLine, primaryFlashpoint);
+        return new TheaterMap(seed, bounds, countries, settlements, districts, installations, roads, rivers, borderLine, primaryFlashpoint, rails);
     }
 
     /// <summary>Replaces each interior polyline corner with a short curve so roads bend instead of kinking.</summary>
@@ -353,7 +368,7 @@ public static class TheaterGenerator
                             }
 
                             double normDist = distToCenter / Math.Max(200.0, nearestSettlement.RadiusMeters);
-                            var (archetype, kind, w, d, h, traits) = PickReferenceBuilding(
+                            var (archetype, kind, w, d, h, traits, conversions) = PickReferenceBuilding(
                                 ref rng, normDist, pxIdx, pzIdx,
                                 chunkBounds.MinX + bx * blockStep, chunkBounds.MinZ + bz * blockStep,
                                 nearestSettlement.Center);
@@ -363,7 +378,10 @@ public static class TheaterGenerator
 
                             buildings.Add(new BuildingInstance(
                                 ++nextId, pos, w, d, h, rotRad, kind, traits, nearestSettlement.Owner,
-                                archetype, BuildingDamageState.Intact));
+                                archetype, BuildingDamageState.Intact,
+                                EligibleConversions: conversions,
+                                ActiveConversions: BuildingConversionTrait.None,
+                                SettlementId: nearestSettlement.Id));
                         }
                     }
                 }
@@ -391,12 +409,17 @@ public static class TheaterGenerator
                     : BuildingKind.MilitaryBunker;
 
                 var traits = BuildingTacticalTrait.ForwardBase | BuildingTacticalTrait.AmmoDepot;
+                var conv = kind == BuildingKind.Hangar
+                    ? BuildingConversionTrait.VehicleConcealmentBay | BuildingConversionTrait.AmmoLogisticsDepot | BuildingConversionTrait.ForwardCommandPost
+                    : BuildingConversionTrait.ReinforceableShelter | BuildingConversionTrait.ForwardCommandPost | BuildingConversionTrait.AmmoLogisticsDepot;
                 buildings.Add(new BuildingInstance(
                     ++nextId, pos,
                     kind == BuildingKind.Hangar ? 32.0f : 18.0f,
                     kind == BuildingKind.Hangar ? 22.0f : 14.0f,
                     kind == BuildingKind.Hangar ? 11.0f : 7.5f,
-                    (float)nearestInstall.OrientationRadians, kind, traits, nearestInstall.Owner));
+                    (float)nearestInstall.OrientationRadians, kind, traits, nearestInstall.Owner,
+                    EligibleConversions: conv,
+                    ActiveConversions: BuildingConversionTrait.None));
             }
         }
 
@@ -444,7 +467,9 @@ public static class TheaterGenerator
                         ++nextId, bunkerPos, 11.0f, 11.0f, 6.5f, 0.0f,
                         BuildingKind.MilitaryBunker,
                         BuildingTacticalTrait.ForwardBase | BuildingTacticalTrait.SniperNest,
-                        owner));
+                        owner,
+                        EligibleConversions: BuildingConversionTrait.ReinforceableShelter | BuildingConversionTrait.ForwardCommandPost | BuildingConversionTrait.SniperOverlook,
+                        ActiveConversions: BuildingConversionTrait.None));
                 }
             }
         }
@@ -517,7 +542,30 @@ public static class TheaterGenerator
         return true;
     }
 
-    private static (BuildingArchetype Arch, BuildingKind Kind, float W, float D, float H, BuildingTacticalTrait Traits)
+    public static BuildingConversionTrait GetEligibleConversions(BuildingArchetype arch) => arch switch
+    {
+        BuildingArchetype.CornerMansardL =>
+            BuildingConversionTrait.SniperOverlook | BuildingConversionTrait.ReinforceableShelter | BuildingConversionTrait.VehicleConcealmentBay | BuildingConversionTrait.FieldMedicalCamp,
+        BuildingArchetype.GothicChurch =>
+            BuildingConversionTrait.SniperOverlook | BuildingConversionTrait.CommsAndEwRelay | BuildingConversionTrait.FieldMedicalCamp,
+        BuildingArchetype.ModernGlassOffice =>
+            BuildingConversionTrait.SniperOverlook | BuildingConversionTrait.ForwardCommandPost | BuildingConversionTrait.CommsAndEwRelay,
+        BuildingArchetype.SolarModernApartment =>
+            BuildingConversionTrait.ForwardCommandPost | BuildingConversionTrait.CommsAndEwRelay | BuildingConversionTrait.ReinforceableShelter,
+        BuildingArchetype.BrickRowhousePair =>
+            BuildingConversionTrait.ReinforceableShelter | BuildingConversionTrait.SniperOverlook,
+        BuildingArchetype.PrecastPanelBlock =>
+            BuildingConversionTrait.SniperOverlook | BuildingConversionTrait.ReinforceableShelter | BuildingConversionTrait.CommsAndEwRelay,
+        BuildingArchetype.CivicTownHall =>
+            BuildingConversionTrait.ForwardCommandPost | BuildingConversionTrait.ReinforceableShelter | BuildingConversionTrait.CommsAndEwRelay | BuildingConversionTrait.FieldMedicalCamp,
+        BuildingArchetype.RetailSupermarket =>
+            BuildingConversionTrait.AmmoLogisticsDepot | BuildingConversionTrait.ForwardCommandPost | BuildingConversionTrait.VehicleConcealmentBay | BuildingConversionTrait.FieldMedicalCamp,
+        BuildingArchetype.CornerLimestoneBlock =>
+            BuildingConversionTrait.SniperOverlook | BuildingConversionTrait.ReinforceableShelter | BuildingConversionTrait.VehicleConcealmentBay,
+        _ => BuildingConversionTrait.ReinforceableShelter
+    };
+
+    private static (BuildingArchetype Arch, BuildingKind Kind, float W, float D, float H, BuildingTacticalTrait Traits, BuildingConversionTrait Conv)
         PickReferenceBuilding(ref DeterministicRng rng, double normDist, int pxIdx, int pzIdx,
                               double blockX, double blockZ, WorldPos2D settlementCenter)
     {
@@ -528,31 +576,36 @@ public static class TheaterGenerator
 
         if (isCoreBlock && pxIdx == 0 && pzIdx == 0)
             return (BuildingArchetype.CivicTownHall, BuildingKind.HighRise, 26f, 18f, 21f,
-                BuildingTacticalTrait.ForwardBase | BuildingTacticalTrait.SniperNest);
+                BuildingTacticalTrait.ForwardBase | BuildingTacticalTrait.SniperNest, GetEligibleConversions(BuildingArchetype.CivicTownHall));
         if (isCoreBlock && pxIdx == 1 && pzIdx == 1)
             return (BuildingArchetype.GothicChurch, BuildingKind.HighRise, 26f, 16f, 27f,
-                BuildingTacticalTrait.SniperNest);
+                BuildingTacticalTrait.SniperNest, GetEligibleConversions(BuildingArchetype.GothicChurch));
 
         double roll = rng.NextDouble();
+        BuildingArchetype arch;
+        BuildingKind kind;
+        float w, d, h;
+        BuildingTacticalTrait traits;
+
         if (normDist < 0.48)
         {
-            // Urban downtown mix: Haussmann corner blocks, 2020s glass offices, solar apartments, retail
-            if (roll < 0.22) return (BuildingArchetype.CornerMansardL, BuildingKind.Residential, 22f, 22f, 18f, BuildingTacticalTrait.SniperNest);
-            if (roll < 0.42) return (BuildingArchetype.CornerLimestoneBlock, BuildingKind.Residential, 22f, 22f, 20f, BuildingTacticalTrait.SniperNest);
-            if (roll < 0.60) return (BuildingArchetype.ModernGlassOffice, BuildingKind.HighRise, 22f, 22f, 24f, BuildingTacticalTrait.SniperNest | BuildingTacticalTrait.ForwardBase);
-            if (roll < 0.78) return (BuildingArchetype.SolarModernApartment, BuildingKind.Residential, 24f, 18f, 19f, BuildingTacticalTrait.ForwardBase);
-            if (roll < 0.90) return (BuildingArchetype.BrickRowhousePair, BuildingKind.Residential, 24f, 14f, 16f, BuildingTacticalTrait.None);
-            return (BuildingArchetype.RetailSupermarket, BuildingKind.Warehouse, 26f, 20f, 7.5f, BuildingTacticalTrait.AmmoDepot | BuildingTacticalTrait.ForwardBase);
+            if (roll < 0.22) { arch = BuildingArchetype.CornerMansardL; kind = BuildingKind.Residential; w = 22f; d = 22f; h = 18f; traits = BuildingTacticalTrait.SniperNest; }
+            else if (roll < 0.42) { arch = BuildingArchetype.CornerLimestoneBlock; kind = BuildingKind.Residential; w = 22f; d = 22f; h = 20f; traits = BuildingTacticalTrait.SniperNest; }
+            else if (roll < 0.60) { arch = BuildingArchetype.ModernGlassOffice; kind = BuildingKind.HighRise; w = 22f; d = 22f; h = 24f; traits = BuildingTacticalTrait.SniperNest | BuildingTacticalTrait.ForwardBase; }
+            else if (roll < 0.78) { arch = BuildingArchetype.SolarModernApartment; kind = BuildingKind.Residential; w = 24f; d = 18f; h = 19f; traits = BuildingTacticalTrait.ForwardBase; }
+            else if (roll < 0.90) { arch = BuildingArchetype.BrickRowhousePair; kind = BuildingKind.Residential; w = 24f; d = 14f; h = 16f; traits = BuildingTacticalTrait.None; }
+            else { arch = BuildingArchetype.RetailSupermarket; kind = BuildingKind.Warehouse; w = 26f; d = 20f; h = 7.5f; traits = BuildingTacticalTrait.AmmoDepot | BuildingTacticalTrait.ForwardBase; }
         }
         else
         {
-            // Outer town/suburban mix: brick rowhouses, concrete panel blocks, supermarkets, solar apartments, corner blocks
-            if (roll < 0.27) return (BuildingArchetype.BrickRowhousePair, BuildingKind.Residential, 24f, 14f, 16f, BuildingTacticalTrait.None);
-            if (roll < 0.51) return (BuildingArchetype.PrecastPanelBlock, BuildingKind.Residential, 20f, 16f, 20f, BuildingTacticalTrait.SniperNest);
-            if (roll < 0.70) return (BuildingArchetype.SolarModernApartment, BuildingKind.Residential, 24f, 18f, 19f, BuildingTacticalTrait.None);
-            if (roll < 0.85) return (BuildingArchetype.RetailSupermarket, BuildingKind.Warehouse, 26f, 20f, 7.5f, BuildingTacticalTrait.AmmoDepot);
-            if (roll < 0.93) return (BuildingArchetype.CornerMansardL, BuildingKind.Residential, 22f, 22f, 18f, BuildingTacticalTrait.None);
-            return (BuildingArchetype.CornerLimestoneBlock, BuildingKind.Residential, 22f, 22f, 20f, BuildingTacticalTrait.SniperNest);
+            if (roll < 0.27) { arch = BuildingArchetype.BrickRowhousePair; kind = BuildingKind.Residential; w = 24f; d = 14f; h = 16f; traits = BuildingTacticalTrait.None; }
+            else if (roll < 0.51) { arch = BuildingArchetype.PrecastPanelBlock; kind = BuildingKind.Residential; w = 20f; d = 16f; h = 20f; traits = BuildingTacticalTrait.SniperNest; }
+            else if (roll < 0.70) { arch = BuildingArchetype.SolarModernApartment; kind = BuildingKind.Residential; w = 24f; d = 18f; h = 19f; traits = BuildingTacticalTrait.None; }
+            else if (roll < 0.85) { arch = BuildingArchetype.RetailSupermarket; kind = BuildingKind.Warehouse; w = 26f; d = 20f; h = 7.5f; traits = BuildingTacticalTrait.AmmoDepot; }
+            else if (roll < 0.93) { arch = BuildingArchetype.CornerMansardL; kind = BuildingKind.Residential; w = 22f; d = 22f; h = 18f; traits = BuildingTacticalTrait.None; }
+            else { arch = BuildingArchetype.CornerLimestoneBlock; kind = BuildingKind.Residential; w = 22f; d = 22f; h = 20f; traits = BuildingTacticalTrait.SniperNest; }
         }
+
+        return (arch, kind, w, d, h, traits, GetEligibleConversions(arch));
     }
 }

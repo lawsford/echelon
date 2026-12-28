@@ -1,12 +1,14 @@
 using Echelon.Core.Map;
+using Echelon.Core.Sim;
 using Echelon.Core.World;
 using Echelon.Core.Zoom;
 
 namespace Echelon.Core.Oob;
 
 /// <summary>
-/// Decoupled pure-C# Order of Battle & multi-scale simulation loop.
-/// Scales cleanly across thousands of individual units while materializing animations only at Levels D & E.
+/// Decoupled pure-C# Order of Battle, Hourly Game Clock, Dynamic Territory Control Grid, and Basic Advance AI.
+/// At Game Time 0, both armies start deployed along the outer West/East theater edges and advance toward each
+/// other at realistic speeds governed by unit type, battalion size, and underlying roads/rails/terrain.
 /// </summary>
 public sealed class TheaterSimulation
 {
@@ -14,19 +16,27 @@ public sealed class TheaterSimulation
     private readonly List<DivisionNode> _divisions = new();
     private readonly List<BrigadeNode> _brigades = new();
     private readonly List<BattalionNode> _battalions = new();
+    private readonly List<CompanyNode> _companies = new();
+    private readonly List<PlatoonNode> _platoons = new();
     private readonly List<ColumnCluster> _columns = new();
     private TacticalUnit[] _units = Array.Empty<TacticalUnit>();
     private readonly List<ProjectileVisual> _projectiles = new();
     private readonly List<ExplosionVisual> _explosions = new();
 
     private DeterministicRng _rng;
-    public double SimTimeSeconds { get; private set; }
-    /// <summary>When true, freezes Level D/E unit movement, firing, projectiles, and explosions.</summary>
-    public bool FreezeLevelEAnimations { get; set; }
+    private double _lastStatsUpdateHours = -1.0;
+
+    public GameClock Clock { get; } = new();
+    public TerritoryControlGrid Territory { get; } = new();
+
+    /// <summary>When true, disables Level E projectile/explosion combat animations while keeping movement & AI active.</summary>
+    public bool FreezeCombatVfx { get; set; } = true;
 
     public IReadOnlyList<DivisionNode> Divisions => _divisions;
     public IReadOnlyList<BrigadeNode> Brigades => _brigades;
     public IReadOnlyList<BattalionNode> Battalions => _battalions;
+    public IReadOnlyList<CompanyNode> Companies => _companies;
+    public IReadOnlyList<PlatoonNode> Platoons => _platoons;
     public IReadOnlyList<ColumnCluster> Columns => _columns;
     public ReadOnlySpan<TacticalUnit> Units => _units;
     public int TotalUnitCount => _units.Length;
@@ -37,316 +47,376 @@ public sealed class TheaterSimulation
     {
         _map = map;
         _rng = new DeterministicRng(seed);
-        BuildOrderOfBattle();
+        BuildEdgeDeployedOrderOfBattle();
+        SyncHierarchyCentroidsAndControl(initialStamp: true);
     }
 
-    private void BuildOrderOfBattle()
+    private void BuildEdgeDeployedOrderOfBattle()
     {
-        var unitList = new List<TacticalUnit>(5_000);
-        var fp = _map.PrimaryFlashpoint;
-
-        // 4 Divisions (2 Valdoria, 2 Korsenia) -> 12 Brigades -> 36 Battalions -> 72 Columns -> ~4,320 Individual Units
-        BuildFactionForce(FactionId.Valdoria, -1.0, fp, unitList);
-        BuildFactionForce(FactionId.Korsenia, +1.0, fp, unitList);
-
+        var unitList = new List<TacticalUnit>(4_500);
+        // Valdoria rolls in from the West Edge; Korsenia rolls in from the East Edge.
+        BuildFactionForce(FactionId.Valdoria, startEdgeX: 3_150.0, advanceSign: +1.0, unitList);
+        BuildFactionForce(FactionId.Korsenia, startEdgeX: 28_850.0, advanceSign: -1.0, unitList);
         _units = unitList.ToArray();
     }
 
-    private void BuildFactionForce(FactionId faction, double sideSign, WorldPos2D fp, List<TacticalUnit> unitList)
+    private void BuildFactionForce(FactionId faction, double startEdgeX, double advanceSign, List<TacticalUnit> unitList)
     {
         string prefix = faction == FactionId.Valdoria ? "VLD" : "KRS";
-        double facing = faction == FactionId.Valdoria ? 0.0 : Math.PI; // Facing east (0) or west (PI)
+        double facing = advanceSign > 0 ? 0.0 : Math.PI;
 
-        var divSpecs = new (string Desig, string Name, UnitBranch Branch, WorldPos2D Center)[]
+        // 2 Divisions per nation deployed North & South along the theater edge
+        var divSpecs = new (string Desig, string Name, UnitBranch Branch, double CenterZ)[]
         {
             faction == FactionId.Valdoria
-                ? ("1 AD", "1st Armored Division", UnitBranch.Armor, new(fp.X - 4_200, fp.Z - 2_800))
-                : ("4 GTD", "4th Guards Tank Division", UnitBranch.Armor, new(fp.X + 4_200, fp.Z - 2_600)),
+                ? ("1 AD", "1st Armored Division", UnitBranch.Armor, 7_600.0)
+                : ("4 GTD", "4th Guards Tank Division", UnitBranch.Armor, 7_900.0),
             faction == FactionId.Valdoria
-                ? ("2 MD", "2nd Mechanized Division", UnitBranch.MechanizedInfantry, new(fp.X - 4_600, fp.Z + 3_200))
-                : ("7 MRD", "7th Motor Rifle Division", UnitBranch.MechanizedInfantry, new(fp.X + 4_600, fp.Z + 3_100))
+                ? ("2 MD", "2nd Mechanized Division", UnitBranch.MechanizedInfantry, 12_800.0)
+                : ("7 MRD", "7th Motor Rifle Division", UnitBranch.MechanizedInfantry, 12_500.0)
         };
 
         for (int d = 0; d < divSpecs.Length; d++)
         {
             var spec = divSpecs[d];
+            int divIdx = _divisions.Count;
             string divId = $"{prefix}_DIV_{d + 1}";
-            var bdeIds = new List<string>();
+            var bdeIndices = new List<int>();
 
-            // 3 Brigades per Division: Frontline Vanguard, Flank Maneuver, Artillery/Support
-            var bdeOffsets = new (string Label, UnitBranch Branch, double Dx, double Dz)[]
+            // 3 Brigades per Division: Light Vanguard (fast/small), Heavy Maneuver (medium), Infantry/Fires (large/slower)
+            var bdeSpecs = new (string Label, UnitBranch Branch, double OffsetX, double OffsetZ)[]
             {
-                // First brigade of Div 1 deploys right at the Primary Flashpoint so Level D/E showcases live action!
-                d == 0
-                    ? ("1st Vanguard Bde", UnitBranch.Armor, sideSign * 260.0 - (spec.Center.X - fp.X), -40.0 - (spec.Center.Z - fp.Z))
-                    : ("1st Assault Bde", UnitBranch.MechanizedInfantry, sideSign * 1_650.0, -1_200.0),
-                ("2nd Maneuver Bde", UnitBranch.MechanizedInfantry, sideSign * 2_200.0, d == 0 ? -1_600.0 : 1_400.0),
-                ("3rd Fires Bde", UnitBranch.Artillery, sideSign * 3_400.0, d == 0 ? 900.0 : -700.0)
+                ("1st Vanguard Bde", UnitBranch.Armor, advanceSign * 520.0, -1_250.0),
+                ("2nd Mechanized Bde", UnitBranch.MechanizedInfantry, advanceSign * 140.0, 120.0),
+                ("3rd Support/Inf Bde", d == 0 ? UnitBranch.Artillery : UnitBranch.MechanizedInfantry, -advanceSign * 340.0, 1_450.0)
             };
 
-            for (int b = 0; b < bdeOffsets.Length; b++)
+            for (int b = 0; b < bdeSpecs.Length; b++)
             {
-                var bo = bdeOffsets[b];
+                var bs = bdeSpecs[b];
+                int bdeIdx = _brigades.Count;
+                bdeIndices.Add(bdeIdx);
                 string bdeId = $"{divId}_BDE_{b + 1}";
-                bdeIds.Add(bdeId);
+                var bdeBasePos = new WorldPos2D(
+                    Math.Clamp(startEdgeX + bs.OffsetX, TheaterMap.NationBounds.MinX + 350.0, TheaterMap.NationBounds.MaxX - 350.0),
+                    Math.Clamp(spec.CenterZ + bs.OffsetZ, TheaterMap.NationBounds.MinZ + 700.0, TheaterMap.NationBounds.MaxZ - 700.0));
 
-                var bdePos = new WorldPos2D(
-                    Math.Clamp(spec.Center.X + bo.Dx, 2_800.0, TheaterMap.TheaterWidthMeters - 2_800.0),
-                    Math.Clamp(spec.Center.Z + bo.Dz, 2_400.0, TheaterMap.TheaterDepthMeters - 2_400.0));
-
-                var bnIds = new List<string>();
-                for (int bn = 0; bn < 3; bn++)
+                var bnIndices = new List<int>();
+                // 3 Battalions per Brigade with intentionally varied sizes (24 -> 108 units) to demonstrate size-based speed!
+                var bnTemplates = new (string Role, UnitCategory Cat, int UnitsPerPlatoon, double Dz)[]
                 {
+                    // Light fast vanguard battalion (24 units total: 2 companies x 3 platoons x 4 units)
+                    ("Recon/Vanguard", bs.Branch == UnitBranch.Artillery ? UnitCategory.Artillery : UnitCategory.Ifv, 4, -460.0),
+                    // Standard armored/mech battalion (54 units total: 2 companies x 3 platoons x 9 units)
+                    ("Assault", bs.Branch == UnitBranch.Armor ? UnitCategory.Tank : UnitCategory.InfantrySquad, 9, 0.0),
+                    // Heavy reinforced battalion (96 units total: 2 companies x 3 platoons x 16 units -> noticeably slower!)
+                    ("Heavy", bs.Branch == UnitBranch.Artillery ? UnitCategory.Artillery : (b == 2 ? UnitCategory.InfantrySquad : UnitCategory.Tank), 16, +460.0)
+                };
+
+                for (int bn = 0; bn < bnTemplates.Length; bn++)
+                {
+                    var tpl = bnTemplates[bn];
+                    int bnIdx = _battalions.Count;
+                    bnIndices.Add(bnIdx);
                     string bnId = $"{bdeId}_BN_{bn + 1}";
-                    bnIds.Add(bnId);
+                    var bnPos = new WorldPos2D(
+                        Math.Clamp(bdeBasePos.X - advanceSign * (bn * 180.0), TheaterMap.NationBounds.MinX + 320.0, TheaterMap.NationBounds.MaxX - 320.0),
+                        Math.Clamp(bdeBasePos.Z + tpl.Dz, TheaterMap.NationBounds.MinZ + 450.0, TheaterMap.NationBounds.MaxZ - 450.0));
 
-                    bool isFlashpointVanguard = (d == 0 && b == 0);
-                    double bnSpreadZ = isFlashpointVanguard ? (bn - 1) * 190.0 : (bn - 1) * 650.0;
-                    double bnOffsetX = isFlashpointVanguard ? sideSign * (bn == 2 ? 220.0 : 0.0) : sideSign * (bn * 280.0);
+                    var compIndices = new List<int>();
+                    int totalBnUnits = 2 * 3 * tpl.UnitsPerPlatoon;
 
-                    var bnPos = new WorldPos2D(bdePos.X + bnOffsetX, bdePos.Z + bnSpreadZ);
-                    var bnBranch = bn == 2 && b == 0 ? UnitBranch.Artillery : bo.Branch;
-
-                    _battalions.Add(new BattalionNode(bnId, $"{prefix} {bn + 1}st {bnBranch} Bn", bdeId, faction, bnBranch, bnPos));
-
-                    // 2 Level-D Columns/Clusters per Battalion (Tank Column + Infantry/Support Cluster)
+                    // 2 Companies per Battalion (each Company is a Level D ColumnCluster)
                     for (int c = 0; c < 2; c++)
                     {
-                        var cat = ResolveCategory(bnBranch, c);
-                        int unitStart = unitList.Count;
-                        int unitsInCluster = cat == UnitCategory.InfantrySquad ? 70 : (cat == UnitCategory.Artillery ? 36 : 54);
+                        int compIdx = _companies.Count;
+                        compIndices.Add(compIdx);
+                        string compId = $"{bnId}_CO_{c + 1}";
+                        string compLetter = c == 0 ? "Alpha" : "Bravo";
+                        var compPos = bnPos.Offset(-advanceSign * (c * 95.0), (c == 0 ? -55.0 : +55.0));
 
-                        double colOffsetX = isFlashpointVanguard
-                            ? (c == 0 ? 0.0 : sideSign * 75.0)
-                            : sideSign * (c * 140.0);
-                        double colOffsetZ = isFlashpointVanguard
-                            ? (c == 0 ? -25.0 : 35.0)
-                            : (c == 0 ? -90.0 : 90.0);
+                        int compUnitStart = unitList.Count;
+                        var platIndices = new List<int>();
+                        int colIdx = _columns.Count;
 
-                        var colHome = new WorldPos2D(bnPos.X + colOffsetX, bnPos.Z + colOffsetZ);
-
-                        // Spawn individual Level E units tightly arrayed in realistic tactical formations
-                        int cols = cat == UnitCategory.Tank ? 6 : 7;
-                        double spacingX = isFlashpointVanguard ? 16.0 : 22.0;
-                        double spacingZ = isFlashpointVanguard ? 15.0 : 20.0;
-
-                        for (int u = 0; u < unitsInCluster; u++)
+                        // 3 Platoons per Company
+                        for (int pl = 0; pl < 3; pl++)
                         {
-                            int row = u / cols;
-                            int col = u % cols;
-                            double ux = colHome.X + sideSign * (row * spacingX) + _rng.NextRange(-3.0, 3.0);
-                            double uz = colHome.Z + (col - cols * 0.5) * spacingZ + _rng.NextRange(-3.0, 3.0);
+                            int platIdx = _platoons.Count;
+                            platIndices.Add(platIdx);
+                            string platId = $"{compId}_PLT_{pl + 1}";
+                            int platUnitStart = unitList.Count;
+                            var platOffset = new WorldPos2D(-advanceSign * (pl * 28.0), (pl - 1) * 26.0);
+                            var platPos = compPos + platOffset;
 
-                            // Keep flashpoint frontline units on their bank of the Vorn River
-                            double riverX = _map.GetRiverCenterX(uz);
-                            const double dryOffset = TheaterMap.RiverHalfWidthMeters + 30.0;
-                            if (faction == FactionId.Valdoria && ux > riverX - dryOffset) ux = riverX - dryOffset - row * 12.0;
-                            if (faction == FactionId.Korsenia && ux < riverX + dryOffset) ux = riverX + dryOffset + row * 12.0;
-
-                            var uPos = new WorldPos2D(ux, uz);
-                            unitList.Add(new TacticalUnit
+                            int cols = tpl.UnitsPerPlatoon <= 4 ? 2 : 4;
+                            for (int u = 0; u < tpl.UnitsPerPlatoon; u++)
                             {
-                                Id = unitList.Count + 1,
-                                Faction = faction,
-                                Category = cat,
-                                HomePos = uPos,
-                                Position = uPos,
-                                HeadingRadians = (float)facing,
-                                TurretYawRadians = (float)facing,
-                                FireCooldownSeconds = (float)_rng.NextRange(0.2, 4.5),
-                                RespawnTimerSeconds = 0f,
-                                IsDestroyed = false,
-                                Health = 100f
-                            });
+                                int r = u / cols;
+                                int col = u % cols;
+                                var localOff = platOffset.Offset(
+                                    -advanceSign * (r * 13.0) + _rng.NextRange(-2.0, 2.0),
+                                    (col - (cols - 1) * 0.5) * 11.0 + _rng.NextRange(-2.0, 2.0));
+                                var uPos = compPos + localOff;
+
+                                unitList.Add(new TacticalUnit
+                                {
+                                    Id = unitList.Count + 1,
+                                    Faction = faction,
+                                    Category = tpl.Cat,
+                                    DivisionIndex = divIdx,
+                                    BrigadeIndex = bdeIdx,
+                                    BattalionIndex = bnIdx,
+                                    CompanyIndex = compIdx,
+                                    PlatoonIndex = platIdx,
+                                    ColumnIndex = colIdx,
+                                    OffsetInCompany = localOff,
+                                    HomePos = uPos,
+                                    Position = uPos,
+                                    HeadingRadians = (float)facing,
+                                    TurretYawRadians = (float)facing,
+                                    FireCooldownSeconds = (float)_rng.NextRange(0.4, 3.5),
+                                    RespawnTimerSeconds = 0f,
+                                    IsDestroyed = false,
+                                    Health = 100f
+                                });
+                            }
+
+                            _platoons.Add(new PlatoonNode(
+                                platId, $"{pl + 1}st Platoon", divIdx, bdeIdx, bnIdx, compIdx,
+                                faction, tpl.Cat, platPos, platUnitStart, tpl.UnitsPerPlatoon));
                         }
 
-                        _columns.Add(new ColumnCluster(
-                            $"{bnId}_COL_{c + 1}", bnId, faction, cat, colHome, facing, unitStart, unitsInCluster));
+                        int compUnitCount = unitList.Count - compUnitStart;
+                        _companies.Add(new CompanyNode(
+                            compId, $"{compLetter} Company", divIdx, bdeIdx, bnIdx,
+                            faction, tpl.Cat, compPos, compUnitCount, platIndices));
+
+                        var colCluster = new ColumnCluster(
+                            $"{compId}_COL", bnIdx, compIdx, faction, tpl.Cat, compPos, facing, compUnitStart, compUnitCount)
+                        {
+                            LastSpeed = MovementModel.EvaluateSpeed(_map, compPos, tpl.Cat, totalBnUnits)
+                        };
+                        _columns.Add(colCluster);
                     }
+
+                    var bnNode = new BattalionNode(
+                        bnId, $"{prefix} {bn + 1}st {tpl.Role} Bn ({totalBnUnits})",
+                        divIdx, bdeIdx, faction, bs.Branch, tpl.Cat, bnPos, totalBnUnits, compIndices)
+                    {
+                        HeadingRadians = facing,
+                        LastSpeed = MovementModel.EvaluateSpeed(_map, bnPos, tpl.Cat, totalBnUnits)
+                    };
+                    _battalions.Add(bnNode);
                 }
 
-                _brigades.Add(new BrigadeNode(bdeId, $"{prefix} {bo.Label}", $"{b + 1} BDE", divId, faction, bo.Branch, bdePos, bnIds));
+                _brigades.Add(new BrigadeNode(bdeId, $"{prefix} {bs.Label}", $"{b + 1} BDE", divIdx, faction, bs.Branch, bdeBasePos, bnIndices));
             }
 
-            _divisions.Add(new DivisionNode(divId, spec.Name, spec.Desig, faction, spec.Branch, spec.Center, bdeIds));
+            _divisions.Add(new DivisionNode(divId, spec.Name, spec.Desig, faction, spec.Branch, new WorldPos2D(startEdgeX, spec.CenterZ), bdeIndices));
         }
     }
 
-    private static UnitCategory ResolveCategory(UnitBranch branch, int clusterIdx) => branch switch
+    /// <summary>Advances real-time simulation using the GameClock speed scale.</summary>
+    public void Tick(double dtRealSeconds, ZoomLevel activeZoom, WorldBounds visibleBounds)
     {
-        UnitBranch.Armor => clusterIdx == 0 ? UnitCategory.Tank : UnitCategory.Ifv,
-        UnitBranch.Artillery => clusterIdx == 0 ? UnitCategory.Artillery : UnitCategory.InfantrySquad,
-        _ => clusterIdx == 0 ? UnitCategory.InfantrySquad : UnitCategory.Ifv
-    };
+        double dtHours = Clock.Advance(dtRealSeconds);
+        TickSimulatedHours(dtHours, activeZoom, visibleBounds);
+    }
 
-    /// <summary>
-    /// Advances simulation according to active zoom tier:
-    /// - Levels A-C: zero unit animation (static strategic markers)
-    /// - Level D: limited column/cluster movement along corridors
-    /// - Level E: full individual unit movement, turret tracking, firing, projectiles, explosions & destruction
-    /// </summary>
-    public void Tick(double dtSeconds, ZoomLevel activeZoom, WorldBounds visibleBounds)
+    /// <summary>Advances simulation deterministically by a given number of simulated hours.</summary>
+    public void TickSimulatedHours(double dtHours, ZoomLevel activeZoom, WorldBounds visibleBounds)
     {
-        double dt = Math.Clamp(dtSeconds, 0.0, 0.1);
-        SimTimeSeconds += dt;
+        if (dtHours <= 0.0) return;
 
-        // Levels A, B, C have NO animations per vision spec (or animations explicitly frozen for visual pass)
-        if (activeZoom < ZoomLevel.D || FreezeLevelEAnimations)
+        // 1. Basic Advance AI: Every Battalion's Companies move toward the nearest opposing formation,
+        //    steering gently toward faster roads/rails/bridges and halting cleanly on frontline contact.
+        const double engagementStandoffMeters = 420.0;
+        var nationBounds = TheaterMap.NationBounds;
+
+        for (int cIdx = 0; cIdx < _columns.Count; cIdx++)
+        {
+            var col = _columns[cIdx];
+            var bn = _battalions[col.BattalionIndex];
+
+            // Find nearest opposing enemy ColumnCluster
+            WorldPos2D targetPos = FindNearestEnemyColumn(col, out double nearestEnemyDist);
+
+            if (nearestEnemyDist <= engagementStandoffMeters)
+            {
+                col.AiState = AiOrderState.EngagedOnFrontline;
+                double dxE = targetPos.X - col.CurrentPos.X;
+                double dzE = targetPos.Z - col.CurrentPos.Z;
+                col.HeadingRadians = Math.Atan2(dzE, dxE);
+                col.LastSpeed = MovementModel.EvaluateSpeed(_map, col.CurrentPos, col.PrimaryCategory, bn.TotalUnitCount);
+            }
+            else
+            {
+                col.AiState = AiOrderState.AdvancingToContact;
+
+                // Evaluate base direction toward enemy + gentle preference for nearby faster roads/rails/bridges
+                double bestHeading = ChooseTerrainAwareHeading(col.CurrentPos, targetPos, col.PrimaryCategory, bn.TotalUnitCount);
+                col.HeadingRadians = bestHeading;
+
+                var speed = MovementModel.EvaluateSpeed(_map, col.CurrentPos, col.PrimaryCategory, bn.TotalUnitCount);
+                col.LastSpeed = speed;
+
+                // Cap single step so we never tunnel past the enemy standoff line at high clock speeds
+                double maxStep = Math.Max(0.0, nearestEnemyDist - engagementStandoffMeters * 0.92);
+                double stepMeters = Math.Min(maxStep, speed.EffectiveMetersPerHour * dtHours);
+
+                double nextX = Math.Clamp(col.CurrentPos.X + Math.Cos(bestHeading) * stepMeters, nationBounds.MinX + 180.0, nationBounds.MaxX - 180.0);
+                double nextZ = Math.Clamp(col.CurrentPos.Z + Math.Sin(bestHeading) * stepMeters, nationBounds.MinZ + 180.0, nationBounds.MaxZ - 180.0);
+                col.CurrentPos = new WorldPos2D(nextX, nextZ);
+            }
+
+            // Propagate company position to subordinate Platoons and Individual TacticalUnits
+            var company = _companies[col.CompanyIndex];
+            company.Position = col.CurrentPos;
+
+            float headingF = (float)col.HeadingRadians;
+            for (int u = col.UnitStartIndex; u < col.UnitStartIndex + col.UnitCount; u++)
+            {
+                ref var unit = ref _units[u];
+                unit.Position = col.CurrentPos + unit.OffsetInCompany;
+                unit.HeadingRadians = headingF;
+                unit.TurretYawRadians = headingF;
+            }
+
+            foreach (int pIdx in company.PlatoonIndices)
+            {
+                var plat = _platoons[pIdx];
+                double sx = 0, sz = 0;
+                for (int u = plat.UnitStartIndex; u < plat.UnitStartIndex + plat.UnitCount; u++)
+                {
+                    sx += _units[u].Position.X;
+                    sz += _units[u].Position.Z;
+                }
+                plat.Position = new WorldPos2D(sx / Math.Max(1, plat.UnitCount), sz / Math.Max(1, plat.UnitCount));
+            }
+        }
+
+        // 2. Bubble positions up to Battalion -> Brigade -> Division & stamp Dynamic Territory Control
+        SyncHierarchyCentroidsAndControl(initialStamp: false, dtHours: dtHours);
+
+        // 3. Optional Level E combat VFX (frozen when FreezeCombatVfx == true)
+        if (FreezeCombatVfx || activeZoom < ZoomLevel.E)
         {
             _projectiles.Clear();
             _explosions.Clear();
-            return;
         }
+    }
 
-        // Level D (and E): Gentle column/cluster advance oscillation
+    private WorldPos2D FindNearestEnemyColumn(ColumnCluster self, out double bestDist)
+    {
+        bestDist = double.MaxValue;
+        WorldPos2D bestPos = _map.PrimaryFlashpoint;
+
         for (int i = 0; i < _columns.Count; i++)
         {
-            var col = _columns[i];
-            col.PatrolPhase += dt * 0.35;
-            double dir = col.Faction == FactionId.Valdoria ? 1.0 : -1.0;
-            double surge = Math.Sin(col.PatrolPhase + i * 0.7) * 28.0;
-            col.CurrentPos = col.HomePos.Offset(dir * surge, Math.Cos(col.PatrolPhase * 0.6 + i) * 6.0);
-        }
-
-        if (activeZoom < ZoomLevel.E)
-        {
-            _projectiles.Clear();
-            _explosions.Clear();
-            return;
-        }
-
-        // Level E: Full combat animations inside visible battlefield bounds (+300m margin)
-        var combatBounds = visibleBounds.Expand(320.0);
-        var visibleValdoria = new List<int>(128);
-        var visibleKorsenia = new List<int>(128);
-
-        for (int i = 0; i < _units.Length; i++)
-        {
-            ref var u = ref _units[i];
-            if (!combatBounds.Contains(u.HomePos)) continue;
-
-            if (u.IsDestroyed)
+            var other = _columns[i];
+            if (other.Faction == self.Faction) continue;
+            double d = self.CurrentPos.DistanceTo(other.CurrentPos);
+            if (d < bestDist)
             {
-                u.RespawnTimerSeconds -= (float)dt;
-                if (u.RespawnTimerSeconds <= 0f)
-                {
-                    // Auto-reinforce in POC skeleton so Level E skirmish stays lively during inspection
-                    u.IsDestroyed = false;
-                    u.Health = 100f;
-                    u.Position = u.HomePos;
-                    u.FireCooldownSeconds = (float)_rng.NextRange(1.0, 3.5);
-                }
-                continue;
-            }
-
-            // Subtle tactical maneuver around home position
-            double dir = u.Faction == FactionId.Valdoria ? 1.0 : -1.0;
-            double swayX = Math.Sin(SimTimeSeconds * 0.45 + u.Id * 0.37) * 5.0;
-            double swayZ = Math.Cos(SimTimeSeconds * 0.35 + u.Id * 0.53) * 3.0;
-            u.Position = u.HomePos.Offset(dir * swayX, swayZ);
-
-            if (u.Faction == FactionId.Valdoria) visibleValdoria.Add(i);
-            else visibleKorsenia.Add(i);
-        }
-
-        // Turret tracking & weapon firing across the Line of Contact
-        UpdateFactionFiring(visibleValdoria, visibleKorsenia, dt);
-        UpdateFactionFiring(visibleKorsenia, visibleValdoria, dt);
-
-        // Advance active projectiles & trigger impacts/destruction
-        for (int i = _projectiles.Count - 1; i >= 0; i--)
-        {
-            var p = _projectiles[i];
-            p.ElapsedSeconds += (float)dt;
-            if (p.ElapsedSeconds >= p.DurationSeconds)
-            {
-                _explosions.Add(new ExplosionVisual
-                {
-                    Position = p.End,
-                    ElevationY = p.EndY,
-                    RadiusMeters = p.IsArtillery ? 14.0f : 6.5f,
-                    ElapsedSeconds = 0f,
-                    DurationSeconds = p.IsArtillery ? 1.15f : 0.65f
-                });
-
-                if (p.TargetUnitIndex >= 0 && p.TargetUnitIndex < _units.Length)
-                {
-                    ref var target = ref _units[p.TargetUnitIndex];
-                    if (!target.IsDestroyed)
-                    {
-                        target.Health -= p.IsArtillery ? 55f : 38f;
-                        if (target.Health <= 0f)
-                        {
-                            target.IsDestroyed = true;
-                            target.RespawnTimerSeconds = (float)_rng.NextRange(10.0, 18.0);
-                        }
-                    }
-                }
-                _projectiles.RemoveAt(i);
-            }
-            else
-            {
-                _projectiles[i] = p;
+                bestDist = d;
+                bestPos = other.CurrentPos;
             }
         }
-
-        // Advance active explosions
-        for (int i = _explosions.Count - 1; i >= 0; i--)
-        {
-            var ex = _explosions[i];
-            ex.ElapsedSeconds += (float)dt;
-            if (ex.ElapsedSeconds >= ex.DurationSeconds)
-                _explosions.RemoveAt(i);
-            else
-                _explosions[i] = ex;
-        }
+        return bestPos;
     }
 
-    private void UpdateFactionFiring(List<int> shooters, List<int> targets, double dt)
+    /// <summary>
+    /// Simple local lookahead steering: moves toward the enemy while slightly favoring nearby highways,
+    /// rail corridors, and bridges when crossing the Vorn River valley.
+    /// </summary>
+    private double ChooseTerrainAwareHeading(WorldPos2D pos, WorldPos2D target, UnitCategory cat, int bnSize)
     {
-        if (shooters.Count == 0 || targets.Count == 0) return;
+        double directAngle = Math.Atan2(target.Z - pos.Z, target.X - pos.X);
 
-        for (int s = 0; s < shooters.Count; s++)
+        // Probe 5 forward candidate bearings (-42, -21, 0, +21, +42 deg) ~160m ahead and maximize forward velocity!
+        double bestAngle = directAngle;
+        double bestScore = double.NegativeInfinity;
+        const double probeDist = 160.0;
+
+        for (int k = -2; k <= 2; k++)
         {
-            int shooterIdx = shooters[s];
-            ref var u = ref _units[shooterIdx];
+            double delta = k * 0.36; // ~20.6 degrees
+            double candAngle = directAngle + delta;
+            var probe = new WorldPos2D(pos.X + Math.Cos(candAngle) * probeDist, pos.Z + Math.Sin(candAngle) * probeDist);
+            var speed = MovementModel.EvaluateSpeed(_map, probe, cat, bnSize);
 
-            // Pick a deterministic-ish enemy target from visible enemies
-            int targetIdx = targets[(shooterIdx * 17 + (int)(SimTimeSeconds * 0.5)) % targets.Count];
-            var targetPos = _units[targetIdx].Position;
-
-            double dx = targetPos.X - u.Position.X;
-            double dz = targetPos.Z - u.Position.Z;
-            double dist = Math.Sqrt(dx * dx + dz * dz);
-
-            // Smoothly aim turret toward target
-            u.TurretYawRadians = (float)Math.Atan2(dz, dx);
-
-            u.FireCooldownSeconds -= (float)dt;
-            double maxRange = u.Category == UnitCategory.Artillery ? 1_200.0 : 650.0;
-            if (u.FireCooldownSeconds <= 0f && dist < maxRange && _projectiles.Count < 90)
+            // Effective forward progress toward target = speed * cos(delta)
+            double score = speed.EffectiveKmh * Math.Cos(delta);
+            if (score > bestScore)
             {
-                bool isArty = u.Category == UnitCategory.Artillery;
-                float startY = (float)_map.SampleElevationMeters(u.Position) + 2.2f;
-                float endY = (float)_map.SampleElevationMeters(targetPos) + 1.0f;
-                var impactPos = targetPos.Offset(_rng.NextRange(-6.0, 6.0), _rng.NextRange(-6.0, 6.0));
-
-                _projectiles.Add(new ProjectileVisual
-                {
-                    Start = u.Position,
-                    End = impactPos,
-                    StartY = startY,
-                    EndY = endY,
-                    ArcHeightMeters = isArty ? 48.0f : 4.5f,
-                    ElapsedSeconds = 0f,
-                    DurationSeconds = isArty ? 1.45f : (float)Math.Clamp(dist / 360.0, 0.25, 0.95),
-                    Faction = u.Faction,
-                    IsArtillery = isArty,
-                    TargetUnitIndex = targetIdx
-                });
-
-                u.FireCooldownSeconds = (float)(isArty ? _rng.NextRange(3.0, 5.5) : _rng.NextRange(1.4, 3.8));
+                bestScore = score;
+                bestAngle = candAngle;
             }
+        }
+
+        return bestAngle;
+    }
+
+    private void SyncHierarchyCentroidsAndControl(bool initialStamp, double dtHours = 0.0)
+    {
+        // Battalions from Companies + Stamp Territory Control
+        float stampStrength = initialStamp ? 0.55f : (float)Math.Clamp(dtHours * 1.4, 0.04, 0.65);
+
+        for (int bIdx = 0; bIdx < _battalions.Count; bIdx++)
+        {
+            var bn = _battalions[bIdx];
+            double sx = 0, sz = 0;
+            bool anyEngaged = false;
+            MovementSpeedBreakdown sampleSpeed = bn.LastSpeed;
+
+            foreach (int cIdx in bn.CompanyIndices)
+            {
+                var comp = _companies[cIdx];
+                sx += comp.Position.X;
+                sz += comp.Position.Z;
+                var col = _columns[cIdx];
+                if (col.AiState == AiOrderState.EngagedOnFrontline) anyEngaged = true;
+                sampleSpeed = col.LastSpeed;
+                bn.HeadingRadians = col.HeadingRadians;
+
+                // Each advancing company claims a ~1.45 km operational control zone around itself
+                Territory.StampControl(comp.Position, comp.Faction, radiusMeters: 1_450.0, deltaStrength: stampStrength);
+            }
+
+            bn.Position = new WorldPos2D(sx / Math.Max(1, bn.CompanyIndices.Count), sz / Math.Max(1, bn.CompanyIndices.Count));
+            bn.AiState = anyEngaged ? AiOrderState.EngagedOnFrontline : AiOrderState.AdvancingToContact;
+            bn.LastSpeed = sampleSpeed;
+        }
+
+        // Brigades from Battalions
+        foreach (var bde in _brigades)
+        {
+            double sx = 0, sz = 0;
+            foreach (int bnIdx in bde.BattalionIndices)
+            {
+                sx += _battalions[bnIdx].Position.X;
+                sz += _battalions[bnIdx].Position.Z;
+            }
+            bde.Position = new WorldPos2D(sx / Math.Max(1, bde.BattalionIndices.Count), sz / Math.Max(1, bde.BattalionIndices.Count));
+        }
+
+        // Divisions from Brigades
+        foreach (var div in _divisions)
+        {
+            double sx = 0, sz = 0;
+            foreach (int bdeIdx in div.BrigadeIndices)
+            {
+                sx += _brigades[bdeIdx].Position.X;
+                sz += _brigades[bdeIdx].Position.Z;
+            }
+            div.Position = new WorldPos2D(sx / Math.Max(1, div.BrigadeIndices.Count), sz / Math.Max(1, div.BrigadeIndices.Count));
+        }
+
+        if (initialStamp || Math.Abs(Clock.ElapsedHours - _lastStatsUpdateHours) >= 0.08)
+        {
+            Territory.RecomputeStats();
+            _lastStatsUpdateHours = Clock.ElapsedHours;
         }
     }
 

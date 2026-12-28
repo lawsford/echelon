@@ -129,6 +129,15 @@ public sealed partial class TerrainAtlasRenderer : Node3D
 
         var runwayMat = new StandardMaterial3D { VertexColorUseAsAlbedo = true, VertexColorIsSrgb = true, Roughness = 0.88f };
         _airfieldRunways = AddMesh("AirfieldRunways", RibbonMeshBuilder.BuildAirfieldRunways(_map), runwayMat);
+
+        // Tactical rail track ribbon (visible at Levels D-E)
+        var railMat = new StandardMaterial3D { AlbedoColor = new Color(0.28f, 0.25f, 0.22f), Roughness = 0.92f };
+        foreach (var rail in _map.Rails)
+        {
+            var rb = new MeshBuffers();
+            RibbonMeshBuilder.AppendRoad(rb, _map, rail.Points, (float)rail.WidthMeters, RibbonMeshBuilder.RoadKind.MainRoad, WorldPos2D.Zero);
+            _tacticalOnly.Add(AddMesh($"Rail_{rail.Id}", rb.Commit(), railMat));
+        }
     }
 
     private void BuildAtlasLines()
@@ -140,15 +149,22 @@ public sealed partial class TerrainAtlasRenderer : Node3D
         AddRoadLines("AtlasMainRoads", _map.Roads.Where(r => !r.IsHighway), 5f, 1.0f, new Color(0.93f, 0.90f, 0.80f), 2);
         AddRoadLines("AtlasHighways", _map.Roads.Where(r => r.IsHighway), 8f, 1.4f, new Color(0.95f, 0.78f, 0.42f), 4);
 
-        // The nations share the river border, so trace it once instead of outlining both country polygons
+        // Strategic railway line (classic dark/light dashed rail line on Atlas Levels A-C)
+        if (_map.Rails.Count > 0)
+        {
+            var railMesh = RibbonMeshBuilder.BuildLine(_map, _map.Rails.Select(r => r.Points));
+            _atlasOnly.Add(AddMesh("AtlasRailBase", railMesh, _materials.CreateAtlasLine(new Color(0.18f, 0.19f, 0.22f), 5.5f, 1.4f, priority: 5)));
+            _atlasOnly.Add(AddMesh("AtlasRailTies", railMesh, _materials.CreateAtlasLine(new Color(0.88f, 0.90f, 0.92f), 3.0f, 0.8f, priority: 6, dashPixels: 10f)));
+        }
+
+        // Outer theater boundary frame (the active combat frontline is rendered dynamically by terrain.gdshader!)
         var n = TheaterMap.NationBounds;
         var borders = new IReadOnlyList<WorldPos2D>[]
         {
-            new WorldPos2D[] { new(n.MinX, n.MinZ), new(n.MaxX, n.MinZ), new(n.MaxX, n.MaxZ), new(n.MinX, n.MaxZ), new(n.MinX, n.MinZ) },
-            _map.BorderLine.Where(p => p.Z >= n.MinZ && p.Z <= n.MaxZ).ToList()
+            new WorldPos2D[] { new(n.MinX, n.MinZ), new(n.MaxX, n.MinZ), new(n.MaxX, n.MaxZ), new(n.MinX, n.MaxZ), new(n.MinX, n.MinZ) }
         };
         _atlasBorder = AddMesh("AtlasBorders", RibbonMeshBuilder.BuildLine(_map, borders),
-            _materials.CreateAtlasLine(new Color(0.80f, 0.16f, 0.14f, 0.85f), 0f, 1.1f, priority: 6, dashPixels: 15f));
+            _materials.CreateAtlasLine(new Color(0.55f, 0.58f, 0.62f, 0.55f), 0f, 0.9f, priority: 6, dashPixels: 18f));
     }
 
     private void AddRoadLines(string name, IEnumerable<RoadPolyline> roads, float halfWidth, float minHalfPixels, Color fill, int priority)

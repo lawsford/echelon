@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using Echelon.Core.Map;
+using Echelon.Core.Sim;
 using Echelon.Core.Zoom;
 using Godot;
 
@@ -17,6 +18,9 @@ public sealed class MapMaterials
     public static readonly Color BackdropColor = new(0.07f, 0.10f, 0.14f);
 
     private readonly List<ShaderMaterial> _zoomAware = new();
+    private readonly Image _controlImage;
+    private readonly ImageTexture _controlTexture;
+    private int _uploadedControlVersion = -1;
 
     public ShaderMaterial Terrain { get; }
     public ShaderMaterial Water { get; }
@@ -25,9 +29,12 @@ public sealed class MapMaterials
     public MapMaterials(TheaterMap map)
     {
         var (noise, detailNormal) = BuildNoiseTextures();
+        _controlImage = Image.CreateEmpty(TerritoryControlGrid.Columns, TerritoryControlGrid.Rows, false, Image.Format.Rf);
+        _controlTexture = ImageTexture.CreateFromImage(_controlImage);
 
         Terrain = Create("terrain");
         Terrain.SetShaderParameter("field_tex", BuildFieldTexture(map));
+        Terrain.SetShaderParameter("control_tex", _controlTexture);
         Terrain.SetShaderParameter("noise_tex", noise);
         Terrain.SetShaderParameter("detail_normal_tex", detailNormal);
         Terrain.SetShaderParameter("field_texels", new Vector2(TerrainHeightfield.Columns + 1, TerrainHeightfield.Rows + 1));
@@ -63,7 +70,7 @@ public sealed class MapMaterials
         return mat;
     }
 
-    public void Sync(ZoomController zoom, float metersPerPixel)
+    public void Sync(ZoomController zoom, float metersPerPixel, TerritoryControlGrid? territory = null)
     {
         foreach (var mat in _zoomAware)
             mat.SetShaderParameter("meters_per_pixel", metersPerPixel);
@@ -72,6 +79,14 @@ public sealed class MapMaterials
         Terrain.SetShaderParameter("atlas_blend", atlas);
         Terrain.SetShaderParameter("footprint_blend", zoom.StreamMicroChunks ? 0f : 1f);
         Water.SetShaderParameter("flow_speed", zoom.AnimationsEnabled ? 1f : 0f);
+
+        if (territory != null && territory.Version != _uploadedControlVersion)
+        {
+            var bytes = MemoryMarshal.AsBytes(territory.RawValues).ToArray();
+            _controlImage.SetData(TerritoryControlGrid.Columns, TerritoryControlGrid.Rows, false, Image.Format.Rf, bytes);
+            _controlTexture.Update(_controlImage);
+            _uploadedControlVersion = territory.Version;
+        }
     }
 
     private ShaderMaterial Create(string shaderName)

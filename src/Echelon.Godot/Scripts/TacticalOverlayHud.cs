@@ -25,6 +25,7 @@ public sealed partial class TacticalOverlayHud : Control
     private readonly Camera3D _camera;
 
     private Font _font = null!;
+    public WorldPos2D? SelectedWorldPos { get; set; }
 
     public TacticalOverlayHud(
         TheaterMap map,
@@ -134,7 +135,7 @@ public sealed partial class TacticalOverlayHud : Control
             }
         }
 
-        // 6. Level E Building Tactical Feature Legend & Callouts (Sniper Nest / Ammo Depot / FOB)
+        // 6. Level E Active Conversion Labels (none at game start since buildings start unconverted)
         if (level == ZoomLevel.E)
         {
             int labelBudget = 0;
@@ -142,16 +143,23 @@ public sealed partial class TacticalOverlayHud : Control
             {
                 foreach (var b in chunk.Buildings)
                 {
-                    if (b.TacticalTraits == BuildingTacticalTrait.None) continue;
+                    if (b.ActiveConversions == BuildingConversionTrait.None) continue;
                     if (labelBudget >= 28) break;
                     if (!TryProject(b.Position, b.HeightMeters + 5.0f, vpSize, out var sp)) continue;
-                    if (sp.X < 280 && sp.Y < 210) continue; // Don't overlap top-left HUD
+                    if (sp.X < 395 && sp.Y < 200) continue;
 
                     string tag = BuildTraitTag(b.TacticalTraits);
                     DrawCenteredLabel(sp, tag, 10, new Color(0.95f, 0.98f, 1.0f, 0.95f), true);
                     labelBudget++;
                 }
             }
+        }
+
+        // 6b. Crisp glowing Selection Ring around selected Unit / Formation / Building
+        if (SelectedWorldPos.HasValue && TryProject(SelectedWorldPos.Value, 6f, vpSize, out var selSp))
+        {
+            DrawArc(selSp, 26f, 0f, Mathf.Tau, 28, new Color(1.0f, 0.88f, 0.28f, 0.95f), 2.6f);
+            DrawArc(selSp, 32f, 0f, Mathf.Tau, 28, new Color(1.0f, 0.88f, 0.28f, 0.45f), 1.4f);
         }
 
         // 7. Top-Left Tactical Telemetry Panel
@@ -231,54 +239,49 @@ public sealed partial class TacticalOverlayHud : Control
 
     private void DrawTelemetryHud(Vector2 vpSize)
     {
-        var panel = new Rect2(14, 14, 385, 178);
+        var panel = new Rect2(14, 14, 356, 174);
         DrawRect(panel, new Color(0.05f, 0.07f, 0.10f, 0.86f), true);
         DrawRect(panel, new Color(0.32f, 0.55f, 0.78f, 0.85f), false, 1.5f);
 
         var level = _zoom.ActiveLevel;
-        string animMode = _sim.FreezeLevelEAnimations && level >= ZoomLevel.D
-            ? "FROZEN (Buildings Visual Pass)"
-            : (level < ZoomLevel.D ? "NONE (Strategic Atlas)"
-                : (level == ZoomLevel.D ? "LIMITED (Columns & Clusters)" : "FULL COMBAT (Units, Projectiles, Destruction)"));
+        string animMode = _sim.Clock.IsPaused
+            ? "PAUSED"
+            : (level < ZoomLevel.D ? "STRATEGIC ADVANCE (Dynamic Frontline)"
+                : (level == ZoomLevel.D ? "COLUMNS MARCHING (Road/Rail/Terrain)" : "TACTICAL UNITS (Combat VFX Frozen)"));
 
         string tierDesc = level switch
         {
             ZoomLevel.A => "LEVEL A — REGIONAL ATLAS (Divisions, Cities, HQ)",
-            ZoomLevel.B => "LEVEL B — SUB-REGIONAL (Towns, Villages, Brigades)",
-            ZoomLevel.C => "LEVEL C — OPERATIONAL (Districts, Airfields, Supply)",
-            ZoomLevel.D => "LEVEL D — SECTOR CORRIDOR (Roads, Buildings, Columns)",
-            _ => "LEVEL E — TACTICAL (Tanks, Arty, Infantry, Trenches)"
+            ZoomLevel.B => "LEVEL B — SUB-REGIONAL (Towns, Brigades)",
+            ZoomLevel.C => "LEVEL C — OPERATIONAL (Districts, Airfields)",
+            ZoomLevel.D => "LEVEL D — SECTOR CORRIDOR (Roads, Columns)",
+            _ => "LEVEL E — TACTICAL (Units, Buildings, Trenches)"
         };
 
-        float y = 36f;
-        DrawString(_font, new Vector2(26, y), "ECHELON // PRE-ALPHA POC SKELETON", HorizontalAlignment.Left, -1, 14, new Color(0.45f, 0.82f, 1.0f));
-        y += 22f;
-        DrawString(_font, new Vector2(26, y), tierDesc, HorizontalAlignment.Left, -1, 12, Colors.White);
-        y += 19f;
-        DrawString(_font, new Vector2(26, y), $"Scale: {_zoom.ViewWidthMeters:N0} m wide | Pitch: {_zoom.GetCameraPitchDegrees():F1} deg (No Rot)", HorizontalAlignment.Left, -1, 11, new Color(0.82f, 0.88f, 0.92f));
-        y += 18f;
-        DrawString(_font, new Vector2(26, y), $"World (f64): X={_zoom.FocusWorld.X:F1}m  Z={_zoom.FocusWorld.Z:F1}m", HorizontalAlignment.Left, -1, 11, new Color(0.82f, 0.88f, 0.92f));
-        y += 18f;
-        DrawString(_font, new Vector2(26, y), $"Animations: {animMode}", HorizontalAlignment.Left, -1, 11, level >= ZoomLevel.D ? new Color(0.45f, 1.0f, 0.55f) : new Color(0.95f, 0.82f, 0.45f));
-        y += 18f;
-        DrawString(_font, new Vector2(26, y), $"Chunks: {_streamer.LoadedCount} | Bldgs: {_chunks.RenderedBuildings} | Trenches: {_chunks.RenderedTrenches}", HorizontalAlignment.Left, -1, 11, new Color(0.82f, 0.88f, 0.92f));
-        y += 18f;
-        DrawString(_font, new Vector2(26, y), $"OOB Total: {_sim.TotalUnitCount:N0} units | Active Proj: {_sim.ActiveProjectiles.Count} | Wrecks: {_combat.DestroyedUnitsInView}", HorizontalAlignment.Left, -1, 11, new Color(0.82f, 0.88f, 0.92f));
+        float y = 35f;
+        DrawString(_font, new Vector2(24, y), "ECHELON // CORE MECHANICS DEMO", HorizontalAlignment.Left, -1, 13, new Color(0.45f, 0.82f, 1.0f));
         y += 20f;
-        DrawString(_font, new Vector2(26, y), "[Scroll] Zoom  [WASD/RMB] Pan  [1-5] A-E  [Space] Pause  [Esc] Menu", HorizontalAlignment.Left, -1, 10, new Color(0.65f, 0.72f, 0.80f));
+        DrawString(_font, new Vector2(24, y), tierDesc, HorizontalAlignment.Left, -1, 11, Colors.White);
+        y += 18f;
+        DrawString(_font, new Vector2(24, y), $"Scale: {_zoom.ViewWidthMeters:N0} m wide | Pitch: {_zoom.GetCameraPitchDegrees():F1} deg (No Rot)", HorizontalAlignment.Left, -1, 10, new Color(0.82f, 0.88f, 0.92f));
+        y += 17f;
+        DrawString(_font, new Vector2(24, y), $"World (f64): X={_zoom.FocusWorld.X:F1}m  Z={_zoom.FocusWorld.Z:F1}m", HorizontalAlignment.Left, -1, 10, new Color(0.82f, 0.88f, 0.92f));
+        y += 17f;
+        DrawString(_font, new Vector2(24, y), $"Status: {animMode}", HorizontalAlignment.Left, -1, 10, level >= ZoomLevel.D ? new Color(0.45f, 1.0f, 0.55f) : new Color(0.95f, 0.82f, 0.45f));
+        y += 17f;
+        DrawString(_font, new Vector2(24, y), $"Chunks: {_streamer.LoadedCount} | Bldgs: {_chunks.RenderedBuildings} | Trenches: {_chunks.RenderedTrenches}", HorizontalAlignment.Left, -1, 10, new Color(0.82f, 0.88f, 0.92f));
+        y += 17f;
+        DrawString(_font, new Vector2(24, y), $"OOB: {_sim.TotalUnitCount:N0} units | {_sim.Battalions.Count} Bns | {_sim.Platoons.Count} Plts", HorizontalAlignment.Left, -1, 10, new Color(0.82f, 0.88f, 0.92f));
+        y += 19f;
+        DrawString(_font, new Vector2(24, y), "[LMB] Inspect [Scroll] Zoom [WASD/RMB] Pan [1-5] [Space]", HorizontalAlignment.Left, -1, 10, new Color(0.65f, 0.72f, 0.80f));
 
-        // Bottom-left Level E Tactical Feature Legend
+        // Bottom-left Level E Conversion Inspection Hint (buildings start unconverted)
         if (level == ZoomLevel.E)
         {
-            var leg = new Rect2(14, vpSize.Y - 46, 440, 32);
+            var leg = new Rect2(14, vpSize.Y - 42, 540, 28);
             DrawRect(leg, new Color(0.05f, 0.07f, 0.10f, 0.86f), true);
-            DrawRect(leg, new Color(0.4f, 0.5f, 0.6f, 0.7f), false, 1.0f);
-            DrawCircle(new Vector2(30, vpSize.Y - 30), 5f, new Color(0.15f, 0.90f, 1.0f));
-            DrawString(_font, new Vector2(40, vpSize.Y - 26), "SNP: Sniper Nest", HorizontalAlignment.Left, -1, 11, Colors.White);
-            DrawCircle(new Vector2(165, vpSize.Y - 30), 5f, new Color(1.0f, 0.72f, 0.12f));
-            DrawString(_font, new Vector2(175, vpSize.Y - 26), "AMMO: Ammo Depot", HorizontalAlignment.Left, -1, 11, Colors.White);
-            DrawCircle(new Vector2(315, vpSize.Y - 30), 5f, new Color(0.20f, 0.95f, 0.42f));
-            DrawString(_font, new Vector2(325, vpSize.Y - 26), "FOB: Forward Base", HorizontalAlignment.Left, -1, 11, Colors.White);
+            DrawRect(leg, new Color(0.32f, 0.55f, 0.78f, 0.75f), false, 1.0f);
+            DrawString(_font, new Vector2(26, vpSize.Y - 24), "All buildings start unconverted — [LMB] Click any structure to view hierarchy & eligible conversion roles", HorizontalAlignment.Left, -1, 10, new Color(0.86f, 0.92f, 0.98f));
         }
     }
 

@@ -13,6 +13,7 @@
 | 2026-12-28 | **Asset Methodology** | **Portable Blender 4.5 LTS CLI (`bpy`) + Automated QA** | Installed portably at `%LOCALAPPDATA%\Programs\Blender` (zero UAC). See [`04_AI_ASSET_PIPELINE.md`](./04_AI_ASSET_PIPELINE.md). |
 | 2026-12-28 | **Asset Binary Storage** | **Source-Only in Git + Tagged Local Cache (Future 5 TB Google Drive Sync)** | `assets/generated/` tagged `[REBUILDABLE]` (never backed up); `assets/external_sync/` tagged `[EXTERNAL-SYNC-REQUIRED]` with tracked `SYNC_REQUIRED.md` + `manifest.json` targeting owner's 5 TB Google Drive vault. |
 | 2026-12-28 | **Renderer & Town Visuals** | **Godot 4.8 `Forward+` (Vulkan) + Fixed 9 Reference Buildings** | Directional shadows (Levels D–E), SSAO, ACES tonemapping, Sky reflections; towns parameterized by 9 Central European PBR `.glb` archetypes (`BuildingArchetype` 0..8) with `BuildingDamageState` (`Intact`/`Damaged`/`Ruined`/`Rubble`) future-proofed for shelling/bombing. Level E combat animations temporarily frozen during visual passes. |
+| 2026-12-28 | **Building Conversions & Core Mechanics (M8)** | **7 Composable Conversions (All Unconverted at T=0) + Dynamic Edge Borders + Hourly Clock + Terrain/Size Speeds** | Finalized 7 composable properties (`SniperOverlook`, `AmmoLogisticsDepot`, `ForwardCommandPost`, `ReinforceableShelter`, `CommsAndEwRelay`, `VehicleConcealmentBay`, `FieldMedicalCamp`; civilian sensitivity removed). Borders start strictly at outer map edges at T+0h and expand dynamically as both AI armies advance at unit-, battalion-size-, and surface-dependent speeds (`Rail` → `Highway` → `Bridge` → `MainRoad` → `UrbanStreet` → `Plains` → `Highlands` → `Forest` → `RiverFord`). See [`06_MECHANICS_AND_STRUCTURES.md`](./06_MECHANICS_AND_STRUCTURES.md). |
 
 ---
 
@@ -39,10 +40,15 @@
 
 - [x] **M7 — Visual Pass 3 (Terrain, Water, Roads, Building Clarity)**: Poor map visuals were implementation gaps, not a Godot limit. See "Ground & Water Rendering" in [`05_MAP_AND_OOB_SCHEMA.md`](./05_MAP_AND_OOB_SCHEMA.md). Known gaps: chunk generation runs on the main thread (90–600 ms measured for a full view of 25–110 chunks, so expect hitches on big jumps), military structures are still plain boxes.
 - [x] **M7b — Low-Hanging Polish Pass**: Cleared trenches & bunkers off highways and urban streets (+ unit test), fixed core-block snapping so each settlement spawns at most 1 Civic Town Hall & 1 Gothic Church (+ unit test), added draped concrete runways/taxiways/markings to both airbases (Levels C–E), cleared Level A/B HUD & label overlaps, and fixed `.knowledge` decision table formatting.
+- [x] **M8 — Core Mechanics Expansion (Dynamic Borders, Hourly Clock, Advance AI, Terrain/Size Speeds & Hierarchy Inspector)**:
+  - Implemented `GameClock` (hourly `DAY 1 06:00 (T+0h)` display, pause & `1x`/`4x`/`12x`/`30x` presets), `TerritoryControlGrid` (160×100 dynamic control grid starting strictly along West/East outer map edges and updating GPU `control_tex` as armies advance), `MovementModel` (unit-class base speed × battalion-size penalty × surface multiplier across Trans-Vorn Rail, Highway, Bridge, Main Road, Urban Street, Plains, Highlands, Forest, River Ford), and Basic Advance AI moving both Valdoria & Korsenia toward contact.
+  - Expanded OOB down to `CompanyNode` (72) and `PlatoonNode` (216) across 2,088 units with varied battalion sizes (24/54/96) and finalized the 7 `BuildingConversionTrait` flags (all starting `None` at T+0h).
+  - Built `InspectorHud` click-to-inspect complete hierarchy tree for both Units/Formations (`Nation → Div → Bde → Bn → Co → Plt → Unit` + live speed breakdown) and Buildings (`Sector → Settlement → District → Block → Structure` + active vs. eligible conversions).
+  - Verified with **12/12 `Echelon.Core` unit tests**, fresh `builds/windows/Echelon.exe` export, and 6 automated visual captures.
 
 ---
 
-## Step 3: Candidate Next Milestones (Awaiting Owner Direction)
-1. **Asset Pipeline v1 (`tools/assets/`)**: Install/wire Blender Python (`bpy`) procedural `.glb` generators for authentic 2020s tanks (Leopard 2A7 / T-90M silhouettes), SPGs, IFVs, infantry, and detailed buildings + NATO SVG export + automated contact-sheet QA.
-2. **Interactive Selection & Order Issuing**: Click/box-select Divisions (A), Brigades (B), Battalions (C), Columns (D), or individual units (E) and issue move/attack/dig-in orders that propagate cleanly down the OOB hierarchy.
-3. **Foundational Gameplay Loop**: Real-time logistics/supply lines (linking Airfields/Supply Camps/Ammo Depots to frontline units), line-of-sight & cover mechanics (sniper nests, trenches, terrain elevation), and initial AI opponent behavior.
+## Step 3: Next Candidate Milestones (Awaiting Owner Direction)
+1. **Active Building Conversion & Comms/Supply Mechanics**: Allow engineering/infantry units to convert eligible buildings into any of the 7 finalized roles (e.g., setting up `CommsAndEwRelay` to extend command range, `VehicleConcealmentBay` to mask vehicles from enemy recon, `FieldMedicalCamp` to stabilize casualties).
+2. **Player Orders & Tactical Combat Resolution**: Let the player take command of one army (or override AI), issue orders across Levels A–E, and wire combat engagement, cover, and artillery shelling with `BuildingDamageState` transitions.
+3. **Asset Pipeline v2 (2020s Vehicles & Infantry)**: Expand Blender Python (`bpy`) procedural `.glb` generators for authentic 2020s MBTs, IFVs, SPGs, and infantry squads replacing POC proxy meshes.

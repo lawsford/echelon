@@ -203,7 +203,8 @@ public sealed partial class MicroChunkRenderer : Node3D
                     baseY = PlaceBuilding(b, archIdx, perArchetype[archIdx], foundations);
                 }
 
-                if (showLevelEFeatures && b.TacticalTraits != BuildingTacticalTrait.None)
+                // Only draw conversion roof beacons once a structure is actually converted (none at game start!)
+                if (showLevelEFeatures && b.ActiveConversions != BuildingConversionTrait.None)
                     AddBeacons(b, baseY, beacons);
             }
 

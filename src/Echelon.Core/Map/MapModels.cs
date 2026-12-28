@@ -72,6 +72,23 @@ public enum BuildingTacticalTrait
     ForwardBase = 1 << 2
 }
 
+/// <summary>
+/// Finalized 7 composable structure conversion properties.
+/// Buildings start with ActiveConversions = None and must be converted during gameplay.
+/// </summary>
+[Flags]
+public enum BuildingConversionTrait
+{
+    None = 0,
+    SniperOverlook = 1 << 0,
+    AmmoLogisticsDepot = 1 << 1,
+    ForwardCommandPost = 1 << 2,
+    ReinforceableShelter = 1 << 3,
+    CommsAndEwRelay = 1 << 4,
+    VehicleConcealmentBay = 1 << 5,
+    FieldMedicalCamp = 1 << 6
+}
+
 public sealed record CountryDefinition(
     FactionId Faction,
     string Name,
@@ -114,6 +131,12 @@ public sealed record RoadPolyline(
     double WidthMeters,
     IReadOnlyList<WorldPos2D> Points);
 
+public sealed record RailPolyline(
+    string Id,
+    string Name,
+    double WidthMeters,
+    IReadOnlyList<WorldPos2D> Points);
+
 public sealed record RiverPolyline(
     string Id,
     string Name,
@@ -131,7 +154,10 @@ public sealed record BuildingInstance(
     BuildingTacticalTrait TacticalTraits,
     FactionId Owner,
     BuildingArchetype Archetype = BuildingArchetype.BrickRowhousePair,
-    BuildingDamageState DamageState = BuildingDamageState.Intact);
+    BuildingDamageState DamageState = BuildingDamageState.Intact,
+    BuildingConversionTrait EligibleConversions = BuildingConversionTrait.None,
+    BuildingConversionTrait ActiveConversions = BuildingConversionTrait.None,
+    string SettlementId = "");
 
 public sealed record TrenchSegment(
     ulong Id,
@@ -209,6 +235,7 @@ public sealed class TheaterMap
     public IReadOnlyList<CityDistrict> Districts { get; }
     public IReadOnlyList<MilitaryInstallation> Installations { get; }
     public IReadOnlyList<RoadPolyline> Roads { get; }
+    public IReadOnlyList<RailPolyline> Rails { get; }
     public IReadOnlyList<RiverPolyline> Rivers { get; }
     public IReadOnlyList<WorldPos2D> BorderLine { get; }
 
@@ -228,7 +255,8 @@ public sealed class TheaterMap
         IReadOnlyList<RoadPolyline> roads,
         IReadOnlyList<RiverPolyline> rivers,
         IReadOnlyList<WorldPos2D> borderLine,
-        WorldPos2D primaryFlashpoint)
+        WorldPos2D primaryFlashpoint,
+        IReadOnlyList<RailPolyline>? rails = null)
     {
         Seed = seed;
         Bounds = bounds;
@@ -237,6 +265,7 @@ public sealed class TheaterMap
         Districts = districts;
         Installations = installations;
         Roads = roads;
+        Rails = rails ?? Array.Empty<RailPolyline>();
         Rivers = rivers;
         BorderLine = borderLine;
         PrimaryFlashpoint = primaryFlashpoint;
@@ -355,20 +384,46 @@ public sealed class TheaterMap
     }
 
     /// <summary>Clearance in meters from a point to the edge of the nearest highway or main road.</summary>
-    public double DistanceToNearestRoadEdge(WorldPos2D pos)
+    public double DistanceToNearestRoadEdge(WorldPos2D pos) => QueryNearestRoad(pos).DistanceToEdge;
+
+    /// <summary>Returns distance (meters) to the edge of the nearest road and whether that road is a highway.</summary>
+    public (double DistanceToEdge, bool IsHighway) QueryNearestRoad(WorldPos2D pos)
     {
         double best = double.MaxValue;
+        bool bestHighway = false;
         foreach (var road in Roads)
         {
-            for (int i = 0; i < road.Points.Count - 1; i++)
+            double d = DistanceToPolylineEdge(pos, road.Points, road.WidthMeters);
+            if (d < best)
             {
-                var a = road.Points[i];
-                var ab = road.Points[i + 1] - a;
-                var ap = pos - a;
-                double lenSq = ab.X * ab.X + ab.Z * ab.Z;
-                double t = lenSq < 1e-9 ? 0.0 : Math.Clamp((ap.X * ab.X + ap.Z * ab.Z) / lenSq, 0.0, 1.0);
-                best = Math.Min(best, pos.DistanceTo(a + ab * t) - road.WidthMeters * 0.5);
+                best = d;
+                bestHighway = road.IsHighway;
             }
+        }
+        return (best, bestHighway);
+    }
+
+    /// <summary>Clearance in meters from a point to the edge of the nearest rail corridor.</summary>
+    public double DistanceToNearestRailEdge(WorldPos2D pos)
+    {
+        double best = double.MaxValue;
+        foreach (var rail in Rails)
+            best = Math.Min(best, DistanceToPolylineEdge(pos, rail.Points, rail.WidthMeters));
+        return best;
+    }
+
+    private static double DistanceToPolylineEdge(WorldPos2D pos, IReadOnlyList<WorldPos2D> pts, double widthMeters)
+    {
+        double best = double.MaxValue;
+        double half = widthMeters * 0.5;
+        for (int i = 0; i < pts.Count - 1; i++)
+        {
+            var a = pts[i];
+            var ab = pts[i + 1] - a;
+            var ap = pos - a;
+            double lenSq = ab.X * ab.X + ab.Z * ab.Z;
+            double t = lenSq < 1e-9 ? 0.0 : Math.Clamp((ap.X * ab.X + ap.Z * ab.Z) / lenSq, 0.0, 1.0);
+            best = Math.Min(best, pos.DistanceTo(a + ab * t) - half);
         }
         return best;
     }
