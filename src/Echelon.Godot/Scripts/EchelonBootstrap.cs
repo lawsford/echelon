@@ -9,9 +9,10 @@ using Godot;
 namespace Echelon.GodotClient;
 
 /// <summary>
-/// Code-first root bootstrap for Echelon (Pre-Alpha POC Skeleton).
-/// Wires Orthographic 3D camera (no rotation), 64-bit Floating Origin, Chunk Streamer,
-/// OOB Simulation, NATO APP-6 HUD, interactive controls, and automated CLI visual verification mode.
+/// Code-first root bootstrap for Echelon (Pre-Alpha POC).
+/// Boots into the Start Menu (Play / Settings / Exit) over the live Level A theater backdrop,
+/// spins up the fixed 1v1 Valdoria vs Korsenia theater directly on Play, and supports
+/// automated CLI visual verification (--capture-poc-views=<dir>).
 /// </summary>
 public partial class EchelonBootstrap : Node3D
 {
@@ -19,35 +20,49 @@ public partial class EchelonBootstrap : Node3D
     private ChunkStreamer _streamer = null!;
     private TheaterSimulation _sim = null!;
     private ZoomController _zoom = null!;
+    private GameSettings _settings = null!;
+    private AudioManager _audio = null!;
 
     private Camera3D _camera = null!;
     private TerrainAtlasRenderer _terrain = null!;
     private MicroChunkRenderer _microChunks = null!;
     private OobAndCombatRenderer _combat = null!;
     private TacticalOverlayHud _hud = null!;
+    private StartMenuUi _startMenu = null!;
 
+    private bool _inGame;
     private bool _paused;
     private bool _dragging;
     private Vector2 _lastMousePos;
     private WorldPos2D _lastOriginForChunks = new(double.NaN, double.NaN);
     private ZoomLevel _lastLevelForChunks = ZoomLevel.A;
+    private ZoomLevel _lastAudioZoomLevel = ZoomLevel.A;
+    private int _prevProjectileCount;
+    private int _prevExplosionCount;
 
     // Automated Visual Verification Harness state (--capture-poc-views=<dir>)
     private string? _captureOutDir;
     private int _captureStage = -1;
     private int _captureWarmupFrames;
 
-    // Fixed isometric yaw (-45 deg = looking NE->SW, zero rotation in Build 1)
+    // Fixed isometric yaw (45 deg, zero rotation in Build 1)
     private const float FixedIsometricYawDeg = 45.0f;
 
     public override void _Ready()
     {
         ParseCliArgs();
 
+        _settings = GameSettings.Load();
+        _settings.ApplyVideo(skipResizeForCapture: _captureOutDir != null);
+
+        _audio = new AudioManager();
+        AddChild(_audio);
+        _settings.ApplyAudio();
+
         _map = TheaterGenerator.CreateDefaultTheater();
         _streamer = new ChunkStreamer(_map);
         _sim = new TheaterSimulation(_map);
-        _zoom = new ZoomController(_map.Bounds.Center, ZoomController.PresetWidthForLevel(ZoomLevel.A), _map.Bounds);
+        _zoom = new ZoomController(_map.Bounds.Center.Offset(0, -1_200), 39_500.0, _map.Bounds);
 
         SetupEnvironmentAndLighting();
         SetupOrthographicCamera();
@@ -59,20 +74,49 @@ public partial class EchelonBootstrap : Node3D
         AddChild(_microChunks);
         AddChild(_combat);
 
-        var canvasLayer = new CanvasLayer { Name = "HudCanvasLayer" };
+        var canvasLayer = new CanvasLayer { Name = "UiCanvasLayer" };
         _hud = new TacticalOverlayHud(_map, _sim, _zoom, _streamer, _microChunks, _combat, _camera);
+        _hud.Visible = false;
         canvasLayer.AddChild(_hud);
+
+        _startMenu = new StartMenuUi(_settings, _audio, Enter1v1Match, () => GetTree().Quit(0));
+        canvasLayer.AddChild(_startMenu);
         AddChild(canvasLayer);
 
-        SyncCameraAndWorld(0.016);
+        EnterStartMenu();
+        SyncCameraAndWorld(0.0);
 
         if (_captureOutDir != null)
         {
             Directory.CreateDirectory(_captureOutDir);
             _captureStage = 0;
             _captureWarmupFrames = 0;
-            PositionCameraForCaptureStage(0);
+            PositionForCaptureStage(0);
         }
+    }
+
+    private void EnterStartMenu()
+    {
+        _inGame = false;
+        _dragging = false;
+        _hud.Visible = false;
+        _startMenu.ShowMain();
+        _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0);
+        if (_captureOutDir == null)
+            _audio.PlayMenuAudio();
+    }
+
+    private void Enter1v1Match()
+    {
+        // Spin up the fixed 1v1 theater directly with no extra prompts or options
+        _inGame = true;
+        _paused = false;
+        _startMenu.HideMenu();
+        _hud.Visible = true;
+        _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0);
+        _lastAudioZoomLevel = _zoom.ActiveLevel;
+        if (_captureOutDir == null)
+            _audio.PlayGameplayAudio();
     }
 
     private void ParseCliArgs()
@@ -101,7 +145,7 @@ public partial class EchelonBootstrap : Node3D
             Name = "TacticalSun",
             LightEnergy = 1.15f,
             LightColor = new Color(1.0f, 0.96f, 0.90f),
-            ShadowEnabled = false // Kept clean & fast for 32km ortho POC
+            ShadowEnabled = false
         };
         sun.RotationDegrees = new Vector3(-52f, 32f, 0f);
         AddChild(sun);
@@ -126,16 +170,30 @@ public partial class EchelonBootstrap : Node3D
 
         if (@event is InputEventKey key && key.Pressed && !key.Echo)
         {
+            if (key.Keycode == Key.Escape)
+            {
+                _audio.PlayUiClick();
+                if (_inGame)
+                    EnterStartMenu();
+                else
+                    _startMenu.ShowMain();
+                return;
+            }
+
+            if (!_inGame) return;
+
             switch (key.Keycode)
             {
-                case Key.Key1: _zoom.JumpToLevel(ZoomLevel.A, _map.Bounds.Center); break;
-                case Key.Key2: _zoom.JumpToLevel(ZoomLevel.B, _map.PrimaryFlashpoint.Offset(-600, 0)); break;
-                case Key.Key3: _zoom.JumpToLevel(ZoomLevel.C, _map.PrimaryFlashpoint); break;
-                case Key.Key4: _zoom.JumpToLevel(ZoomLevel.D, _map.PrimaryFlashpoint); break;
-                case Key.Key5: _zoom.JumpToLevel(ZoomLevel.E, _map.PrimaryFlashpoint.Offset(-20, 0)); break;
-                case Key.Space: _paused = !_paused; break;
+                case Key.Key1: _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0); break;
+                case Key.Key2: _zoom.SetView(_map.PrimaryFlashpoint.Offset(0, -300), 10_500.0); break;
+                case Key.Key3: _zoom.SetView(_map.PrimaryFlashpoint, 3_600.0); break;
+                case Key.Key4: _zoom.SetView(_map.PrimaryFlashpoint, 1_050.0); break;
+                case Key.Key5: _zoom.SetView(_map.PrimaryFlashpoint.Offset(-20, 0), 395.0); break;
+                case Key.Space: _paused = !_paused; _audio.PlayUiClick(); break;
             }
         }
+
+        if (!_inGame) return;
 
         if (@event is InputEventMouseButton mb)
         {
@@ -172,8 +230,44 @@ public partial class EchelonBootstrap : Node3D
             return;
         }
 
-        HandleKeyboardPan(delta);
-        SyncCameraAndWorld(_paused ? 0.0 : delta);
+        if (_inGame)
+        {
+            HandleKeyboardPan(delta);
+            SyncCameraAndWorld(_paused ? 0.0 : delta);
+            UpdateGameplayAudioFeedback();
+        }
+        else
+        {
+            SyncCameraAndWorld(0.0);
+        }
+    }
+
+    private void UpdateGameplayAudioFeedback()
+    {
+        var curLevel = _zoom.ActiveLevel;
+        if (curLevel != _lastAudioZoomLevel)
+        {
+            _lastAudioZoomLevel = curLevel;
+            _audio.PlayZoomTick((int)curLevel);
+        }
+
+        if (curLevel == ZoomLevel.E && !_paused)
+        {
+            double now = Time.GetTicksMsec() * 0.001;
+            int projCount = _sim.ActiveProjectiles.Count;
+            int expCount = _sim.ActiveExplosions.Count;
+            if (projCount > _prevProjectileCount)
+                _audio.TryPlayTankFire(now);
+            if (expCount > _prevExplosionCount)
+                _audio.TryPlayExplosion(now);
+            _prevProjectileCount = projCount;
+            _prevExplosionCount = expCount;
+        }
+        else
+        {
+            _prevProjectileCount = 0;
+            _prevExplosionCount = 0;
+        }
     }
 
     private void HandleKeyboardPan(double delta)
@@ -188,7 +282,6 @@ public partial class EchelonBootstrap : Node3D
         input = input.Normalized();
         double speed = _zoom.ViewWidthMeters * 0.65 * delta;
 
-        // Align WASD cleanly with camera screen right/forward vectors
         var right = _camera.GlobalBasis.X;
         var fwd = -_camera.GlobalBasis.Z;
         var flatRight = new Vector2(right.X, right.Z).Normalized();
@@ -231,8 +324,6 @@ public partial class EchelonBootstrap : Node3D
         var vpSize = GetViewport().GetVisibleRect().Size;
         double aspect = vpSize.Y > 1 ? vpSize.X / vpSize.Y : 16.0 / 9.0;
 
-        // Godot Orthographic Camera.Size is vertical height when KeepAspect = KeepHeight (default).
-        // Set Size so horizontal visible width equals _zoom.ViewWidthMeters!
         _camera.Size = (float)(_zoom.ViewWidthMeters / aspect);
 
         float pitchDeg = _zoom.GetCameraPitchDegrees();
@@ -242,7 +333,6 @@ public partial class EchelonBootstrap : Node3D
         float focusY = TerrainAtlasRenderer.SampleVisualY(_map, _zoom.FocusWorld);
         float camDist = MathF.Max(1_200f, (float)_zoom.ViewWidthMeters * 0.9f);
 
-        // Camera orbits around Floating Origin (0, focusY, 0) at fixed yaw (no rotation)
         var offset = new Vector3(
             MathF.Sin(yawRad) * MathF.Cos(pitchRad),
             MathF.Sin(pitchRad),
@@ -270,28 +360,43 @@ public partial class EchelonBootstrap : Node3D
             _sim.Tick(dt, _zoom.ActiveLevel, visibleBounds);
 
         _combat.UpdateVisuals(_zoom.FocusWorld, visibleBounds, _zoom);
-        _hud.QueueRedraw();
+        if (_hud.Visible)
+            _hud.QueueRedraw();
     }
 
-    private void PositionCameraForCaptureStage(int stage)
+    private void PositionForCaptureStage(int stage)
     {
         switch (stage)
         {
-            case 0: // Level A: Full two-country regional atlas
+            case 0: // Start Menu (Main)
+                _inGame = false;
+                _hud.Visible = false;
+                _startMenu.ShowMain();
                 _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0);
                 break;
-            case 1: // Level B: Sub-regional valley with towns, villages & brigades
+            case 1: // Start Menu (Settings)
+                _inGame = false;
+                _hud.Visible = false;
+                _startMenu.ShowSettings();
+                _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0);
+                break;
+            case 2: // Level A
+                _inGame = true;
+                _startMenu.HideMenu();
+                _hud.Visible = true;
+                _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0);
+                break;
+            case 3: // Level B
                 _zoom.SetView(_map.PrimaryFlashpoint.Offset(0, -300), 10_500.0);
                 break;
-            case 2: // Level C: Operational flashpoint with city districts, supply camps & battalions
+            case 4: // Level C
                 _zoom.SetView(_map.PrimaryFlashpoint, 3_600.0);
                 break;
-            case 3: // Level D: Sector corridor with roads, buildings & moving tank columns / infantry clusters
+            case 5: // Level D
                 _zoom.SetView(_map.PrimaryFlashpoint, 1_050.0);
                 break;
-            case 4: // Level E: Tactical battlefield closeup straddling the Line of Contact (both armies, trenches, tactical buildings, tracers & explosions!)
+            case 6: // Level E
                 _zoom.SetView(_map.PrimaryFlashpoint.Offset(-20, 0), 395.0);
-                // Pre-warm Level E combat so tracers, artillery arcs, explosions & wrecks are mid-action!
                 var bounds = _zoom.ComputeVisibleBounds(16.0 / 9.0);
                 for (int i = 0; i < 95; i++)
                     _sim.Tick(0.05, ZoomLevel.E, bounds);
@@ -306,23 +411,23 @@ public partial class EchelonBootstrap : Node3D
         _captureWarmupFrames++;
         if (_captureWarmupFrames < 4) return;
 
-        string[] names = { "level_A", "level_B", "level_C", "level_D", "level_E" };
+        string[] names = { "menu_main", "menu_settings", "level_A", "level_B", "level_C", "level_D", "level_E" };
         string outPath = Path.Combine(_captureOutDir!, $"{names[_captureStage]}.png");
         var img = GetViewport().GetTexture().GetImage();
         img.SavePng(outPath);
 
-        GD.Print($"[POC-CAPTURE] Saved {names[_captureStage]}.png | Level={_zoom.ActiveLevel} | Scale={_zoom.ViewWidthMeters:F0}m | Chunks={_streamer.LoadedCount} | Bldgs={_microChunks.RenderedBuildings} | Trenches={_microChunks.RenderedTrenches} | UnitsInView={_combat.VisibleUnitsCount} | Projectiles={_sim.ActiveProjectiles.Count} | Explosions={_sim.ActiveExplosions.Count}");
+        GD.Print($"[POC-CAPTURE] Saved {names[_captureStage]}.png | InGame={_inGame} | Level={_zoom.ActiveLevel} | Scale={_zoom.ViewWidthMeters:F0}m | Chunks={_streamer.LoadedCount} | Bldgs={_microChunks.RenderedBuildings} | Trenches={_microChunks.RenderedTrenches} | Proj={_sim.ActiveProjectiles.Count}");
 
         _captureStage++;
         _captureWarmupFrames = 0;
 
         if (_captureStage >= names.Length)
         {
-            GD.Print("[POC-CAPTURE] All 5 zoom levels captured successfully.");
+            GD.Print("[POC-CAPTURE] All menu and zoom level captures completed successfully.");
             GetTree().Quit(0);
             return;
         }
 
-        PositionCameraForCaptureStage(_captureStage);
+        PositionForCaptureStage(_captureStage);
     }
 }

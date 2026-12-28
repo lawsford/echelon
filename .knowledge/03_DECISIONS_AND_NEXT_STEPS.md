@@ -33,6 +33,7 @@
 - [x] **M2 — Two-Country Macro Map (Levels A–C)**: Fictional 32 km × 20 km Liechtenstein-scale theater (**Valdoria** vs **Korsenia** across the Vorn River) with borders, elevation shading, 4 Major Cities, 12 Towns/Villages, 24 City Districts, 8 Military Installations (HQ, Airfields, Supply Camps, Depots), highways, and NATO APP-6 markers for Divisions (A), Brigades (B), and Battalions (C) — zero animations
 - [x] **M3 — Chunk Streaming & Micro-Detail (Levels D–E)**: Viewport-driven 256 m deterministic `ChunkStreamer` (0 chunks at A–C; streams roads, 500–900+ GPU-instanced buildings with `SniperNest`/`AmmoDepot`/`ForwardBase` traits, and zig-zag border trenches at D–E)
 - [x] **M4 — Hierarchical OOB & Stress Test**: 4,112 individual tactical units (4 Divisions → 12 Brigades → 36 Battalions → 72 Columns/Clusters) running 180 simulated combat ticks in ~40–52 ms; visually verified across all 5 levels (`level_A.png`..`level_E.png`) with 6/6 unit tests passing
+- [x] **M5 — Start Menu, Procedural Audio & Standalone Windows `.exe`**: Added Start Menu (`Play`, `Settings`, `Exit`), Settings (`Master`/`Music`/`SFX` volume + Windowed resolution persisted to `user://settings.cfg`), 7 deterministic Python/NumPy DSP audio tracks (`menu_theme`, `battle_ambience`, UI, zoom, tank fire, explosion), Godot 4.8 Mono export templates, and verified standalone `builds/windows/Echelon.exe` (default Windowed 1280×720)
 
 ---
 

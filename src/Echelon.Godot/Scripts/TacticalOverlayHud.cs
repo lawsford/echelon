@@ -261,7 +261,7 @@ public sealed partial class TacticalOverlayHud : Control
         y += 18f;
         DrawString(_font, new Vector2(26, y), $"OOB Total: {_sim.TotalUnitCount:N0} units | Active Proj: {_sim.ActiveProjectiles.Count} | Wrecks: {_combat.DestroyedUnitsInView}", HorizontalAlignment.Left, -1, 11, new Color(0.82f, 0.88f, 0.92f));
         y += 20f;
-        DrawString(_font, new Vector2(26, y), "[Scroll] Zoom  [WASD/RMB] Pan  [1-5] Levels A-E  [Space] Pause", HorizontalAlignment.Left, -1, 10, new Color(0.65f, 0.72f, 0.80f));
+        DrawString(_font, new Vector2(26, y), "[Scroll] Zoom  [WASD/RMB] Pan  [1-5] A-E  [Space] Pause  [Esc] Menu", HorizontalAlignment.Left, -1, 10, new Color(0.65f, 0.72f, 0.80f));
 
         // Bottom-left Level E Tactical Feature Legend
         if (level == ZoomLevel.E)

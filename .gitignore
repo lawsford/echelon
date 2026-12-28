@@ -1,7 +1,11 @@
 # Godot 4+
 .godot/
 *.translation
-export_presets.cfg
+builds/
+
+# [REBUILDABLE] Generated POC audio synced into Godot client for export
+src/Echelon.Godot/Assets/Audio/*.wav
+src/Echelon.Godot/Assets/Audio/*.wav.import
 
 # .NET / C#
 bin/

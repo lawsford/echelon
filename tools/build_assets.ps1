@@ -58,6 +58,19 @@ foreach ($gen in $Generators) {
     $Cache[$gen.Name] = $CombinedHash
 }
 
+Write-Host "=== Building Procedural POC Audio (Python + NumPy DSP) ==="
+$AudioOut = Join-Path $RepoRoot "src\Echelon.Godot\Assets\Audio"
+$AudioScript = Join-Path $RepoRoot "tools\assets\audio\gen_poc_audio.py"
+$AudioHash = (Get-FileHash $AudioScript -Algorithm SHA256).Hash
+if ((-not $Force) -and ($Cache["gen_poc_audio.py"] -eq $AudioHash) -and ((Get-ChildItem $AudioOut -Filter "*.wav" -ErrorAction SilentlyContinue | Measure-Object).Count -ge 7)) {
+    Write-Host "[AUDIO-GEN] UP-TO-DATE (cached): gen_poc_audio.py"
+} else {
+    New-Item -ItemType Directory -Force -Path $AudioOut | Out-Null
+    & $BlenderPython $AudioScript --out-dir $AudioOut
+    if ($LASTEXITCODE -ne 0) { throw "Audio generator failed (exit $LASTEXITCODE)" }
+    $Cache["gen_poc_audio.py"] = $AudioHash
+}
+
 $Cache | ConvertTo-Json | Set-Content -Path $CachePath -Encoding UTF8
 
 Write-Host "=== Running Automated Asset QA Validator ==="

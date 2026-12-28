@@ -1,12 +1,12 @@
 ; Engine configuration file.
-; Code-first Godot 4 .NET project for Echelon (Pre-Alpha POC Skeleton).
+; Code-first Godot 4.8 .NET project for Echelon (Pre-Alpha POC).
 
 config_version=5
 
 [application]
 
 config/name="Echelon"
-config/description="Modern 2020s all-out warfare strategy game (Pre-Alpha POC Skeleton)"
+config/description="Modern 2020s all-out warfare strategy game (Pre-Alpha POC)"
 run/main_scene="res://Main.tscn"
 config/features=PackedStringArray("4.8", "C#", "GL Compatibility")
 
@@ -14,6 +14,8 @@ config/features=PackedStringArray("4.8", "C#", "GL Compatibility")
 
 window/size/viewport_width=1280
 window/size/viewport_height=720
+window/size/mode=0
+window/size/resizable=true
 window/stretch/mode="disabled"
 
 [dotnet]
