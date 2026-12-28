@@ -168,6 +168,70 @@ public static class RibbonMeshBuilder
         return (st.Commit(), earth.Commit());
     }
 
+    /// <summary>Builds draped concrete runways, parallel taxiways, and white threshold/centerline markings for airfields.</summary>
+    public static ArrayMesh BuildAirfieldRunways(TheaterMap map)
+    {
+        var st = BeginFlatShaded();
+        var runwayAsphalt = new Color(0.24f, 0.25f, 0.27f);
+        var taxiConcrete = new Color(0.42f, 0.43f, 0.44f);
+        var markingWhite = new Color(0.90f, 0.90f, 0.86f);
+
+        foreach (var inst in map.Installations)
+        {
+            if (inst.Kind != InstallationKind.Airfield) continue;
+
+            double cos = Math.Cos(inst.OrientationRadians);
+            double sin = Math.Sin(inst.OrientationRadians);
+            WorldPos2D AirPt(double along, double across)
+                => inst.Position.Offset(along * cos - across * sin, along * sin + across * cos);
+
+            void AddDrapedStrip(double startAlong, double endAlong, double centerAcross, double halfW, float yLift, Color col, int segs)
+            {
+                for (int i = 0; i < segs; i++)
+                {
+                    double a0 = startAlong + (endAlong - startAlong) * i / segs;
+                    double a1 = startAlong + (endAlong - startAlong) * (i + 1) / segs;
+                    var p00 = AirPt(a0, centerAcross - halfW);
+                    var p01 = AirPt(a0, centerAcross + halfW);
+                    var p11 = AirPt(a1, centerAcross + halfW);
+                    var p10 = AirPt(a1, centerAcross - halfW);
+                    AddQuad(st,
+                        Local(p00, TerrainAtlasRenderer.SampleVisualY(map, p00) + yLift),
+                        Local(p01, TerrainAtlasRenderer.SampleVisualY(map, p01) + yLift),
+                        Local(p11, TerrainAtlasRenderer.SampleVisualY(map, p11) + yLift),
+                        Local(p10, TerrainAtlasRenderer.SampleVisualY(map, p10) + yLift),
+                        col, flip: true);
+                }
+            }
+
+            // Main 900m x 42m runway + parallel taxiway + connector aprons
+            AddDrapedStrip(-450.0, 450.0, 0.0, 21.0, 0.55f, runwayAsphalt, 24);
+            AddDrapedStrip(-410.0, 410.0, 44.0, 9.0, 0.52f, taxiConcrete, 20);
+            for (double cx = -360.0; cx <= 360.0; cx += 240.0)
+                AddDrapedStrip(cx - 10.0, cx + 10.0, 26.0, 14.0, 0.50f, taxiConcrete, 2);
+
+            // White threshold piano keys on both ends
+            for (double endSign = -1.0; endSign <= 1.0; endSign += 2.0)
+            {
+                double t0 = endSign * 405.0;
+                double t1 = endSign * 435.0;
+                double s0 = Math.Min(t0, t1), s1 = Math.Max(t0, t1);
+                for (int k = -3; k <= 3; k++)
+                {
+                    if (k == 0) continue;
+                    AddDrapedStrip(s0, s1, k * 4.8, 1.3, 0.72f, markingWhite, 1);
+                }
+            }
+
+            // Centerline dashes
+            for (double d = -360.0; d <= 340.0; d += 44.0)
+                AddDrapedStrip(d, d + 22.0, 0.0, 0.9, 0.72f, markingWhite, 1);
+        }
+
+        st.GenerateNormals();
+        return st.Commit();
+    }
+
     private static SurfaceTool BeginFlatShaded()
     {
         var st = new SurfaceTool();

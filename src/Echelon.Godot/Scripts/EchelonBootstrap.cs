@@ -64,7 +64,7 @@ public partial class EchelonBootstrap : Node3D
         _map = TheaterGenerator.CreateDefaultTheater();
         _streamer = new ChunkStreamer(_map);
         _sim = new TheaterSimulation(_map) { FreezeLevelEAnimations = true }; // Level E combat anims frozen for buildings visual pass
-        _zoom = new ZoomController(_map.Bounds.Center.Offset(0, -1_200), 39_500.0, _map.Bounds);
+        _zoom = new ZoomController(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0, _map.Bounds);
 
         SetupEnvironmentAndLighting();
         SetupOrthographicCamera();
@@ -105,7 +105,7 @@ public partial class EchelonBootstrap : Node3D
         _dragging = false;
         _hud.Visible = false;
         _startMenu.ShowMain();
-        _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0);
+        _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0);
         if (_captureOutDir == null)
             _audio.PlayMenuAudio();
     }
@@ -117,7 +117,7 @@ public partial class EchelonBootstrap : Node3D
         _paused = false;
         _startMenu.HideMenu();
         _hud.Visible = true;
-        _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0);
+        _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0);
         _lastAudioZoomLevel = _zoom.ActiveLevel;
         if (_captureOutDir == null)
             _audio.PlayGameplayAudio();
@@ -212,7 +212,7 @@ public partial class EchelonBootstrap : Node3D
 
             switch (key.Keycode)
             {
-                case Key.Key1: _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0); break;
+                case Key.Key1: _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0); break;
                 case Key.Key2: _zoom.SetView(_map.PrimaryFlashpoint.Offset(0, -300), 10_500.0); break;
                 case Key.Key3: _zoom.SetView(_map.PrimaryFlashpoint, 3_600.0); break;
                 case Key.Key4: _zoom.SetView(_map.PrimaryFlashpoint.Offset(-420, -40), 760.0); break;
@@ -404,19 +404,19 @@ public partial class EchelonBootstrap : Node3D
                 _inGame = false;
                 _hud.Visible = false;
                 _startMenu.ShowMain();
-                _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0);
+                _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0);
                 break;
             case 1: // Start Menu (Settings)
                 _inGame = false;
                 _hud.Visible = false;
                 _startMenu.ShowSettings();
-                _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0);
+                _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0);
                 break;
             case 2: // Level A
                 _inGame = true;
                 _startMenu.HideMenu();
                 _hud.Visible = true;
-                _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0);
+                _zoom.SetView(_map.Bounds.Center.Offset(-1_800, 1_100), 40_500.0);
                 break;
             case 3: // Level B
                 _zoom.SetView(_map.PrimaryFlashpoint.Offset(0, -300), 10_500.0);
@@ -436,6 +436,9 @@ public partial class EchelonBootstrap : Node3D
             case 8: // Level E: Highway bridge and water surface up close
                 _zoom.SetView(_map.PrimaryFlashpoint.Offset(35, 20), 260.0);
                 break;
+            case 9: // Level D: Alderburg Airbase runway, taxiway & hangars
+                _zoom.SetView(new WorldPos2D(8_900, 6_200), 820.0);
+                break;
         }
         SyncCameraAndWorld(0.016);
     }
@@ -446,7 +449,7 @@ public partial class EchelonBootstrap : Node3D
         _captureWarmupFrames++;
         if (_captureWarmupFrames < CaptureFramesPerStage) return;
 
-        string[] names = { "menu_main", "menu_settings", "level_A", "level_B", "level_C", "level_D", "level_E", "level_D_river", "level_E_river" };
+        string[] names = { "menu_main", "menu_settings", "level_A", "level_B", "level_C", "level_D", "level_E", "level_D_river", "level_E_river", "level_D_airbase" };
         string outPath = Path.Combine(_captureOutDir!, $"{names[_captureStage]}.png");
         var img = GetViewport().GetTexture().GetImage();
         img.SavePng(outPath);

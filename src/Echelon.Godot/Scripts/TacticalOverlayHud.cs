@@ -80,7 +80,9 @@ public sealed partial class TacticalOverlayHud : Control
             float dotR = s.Tier == SettlementTier.MajorCity ? 5.5f : (s.Tier == SettlementTier.Town ? 4.0f : 3.0f);
             DrawCircle(sp, dotR + 1.5f, new Color(0.05f, 0.06f, 0.08f, 0.85f));
             DrawCircle(sp, dotR, s.Tier == SettlementTier.MajorCity ? Colors.White : new Color(0.88f, 0.90f, 0.85f));
-            DrawCenteredLabel(sp + new Vector2(0, -11), s.Name, s.Tier == SettlementTier.MajorCity ? 14 : 12, Colors.White, true);
+            // Place Town labels slightly below the dot at Level B so NATO Brigade markers sit cleanly above
+            float labelOffsetY = (level == ZoomLevel.B && s.Tier == SettlementTier.Town && s.Owner == FactionId.Korsenia) ? 18f : -11f;
+            DrawCenteredLabel(sp + new Vector2(0, labelOffsetY), s.Name, s.Tier == SettlementTier.MajorCity ? 14 : 12, Colors.White, true);
         }
 
         // 3. City Districts (Visible at Level C & D)

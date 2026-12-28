@@ -169,6 +169,53 @@ public class CoreArchitectureTests
             Assert.True(ShoreDistance(b.Position) > b.WidthMeters * 0.5, $"Building {b.Id} stands in the river.");
             Assert.True(map.DistanceToNearestRoadEdge(b.Position) > b.WidthMeters * 0.5, $"Building {b.Id} stands on a highway.");
         });
+        Assert.All(chunks.SelectMany(c => c.Trenches), tr =>
+        {
+            for (int i = 0; i <= 4; i++)
+            {
+                var p = WorldPos2D.Lerp(tr.Start, tr.End, i * 0.25);
+                Assert.True(ShoreDistance(p) > 20.0, $"Trench {tr.Id} runs into the river.");
+                Assert.True(map.DistanceToNearestRoadEdge(p) >= 20.0, $"Trench {tr.Id} crosses a highway.");
+            }
+        });
+        Assert.All(chunks.SelectMany(c => c.Buildings).Where(b => b.Kind == BuildingKind.MilitaryBunker), b =>
+        {
+            Assert.True(map.DistanceToNearestRoadEdge(b.Position) >= 20.0, $"Military bunker {b.Id} sits on a highway.");
+        });
+    }
+
+    [Fact]
+    public void EachSettlement_HasAtMostOneCivicHall_AndOneGothicChurch()
+    {
+        var map = TheaterGenerator.CreateDefaultTheater();
+        var bruckenfeld = map.Settlements.First(s => s.Id == "vld_bruckenfeld");
+        var streamer = new ChunkStreamer(map);
+        streamer.Update(WorldBounds.FromCenterAndSize(bruckenfeld.Center, 1_400, 1_400), streamingEnabled: true);
+
+        var urbanBuildings = streamer.LoadedChunks.Values
+            .SelectMany(c => c.Buildings)
+            .Where(b => b.Position.DistanceTo(bruckenfeld.Center) <= bruckenfeld.RadiusMeters * 1.1 && b.Kind != BuildingKind.MilitaryBunker)
+            .ToList();
+
+        Assert.True(urbanBuildings.Count(b => b.Archetype == BuildingArchetype.GothicChurch) <= 1, "Duplicate Gothic Churches in Bruckenfeld.");
+        Assert.True(urbanBuildings.Count(b => b.Archetype == BuildingArchetype.CivicTownHall) <= 1, "Duplicate Civic Town Halls in Bruckenfeld.");
+    }
+
+    [Fact]
+    public void Highways_NeverCrossAirfieldRunways()
+    {
+        var map = TheaterGenerator.CreateDefaultTheater();
+        foreach (var afb in map.Installations.Where(i => i.Kind == InstallationKind.Airfield))
+        {
+            double cos = Math.Cos(afb.OrientationRadians);
+            double sin = Math.Sin(afb.OrientationRadians);
+            for (double along = -450.0; along <= 450.0; along += 30.0)
+            {
+                var p = afb.Position.Offset(along * cos, along * sin);
+                Assert.True(map.DistanceToNearestRoadEdge(p) >= 25.0,
+                    $"Highway crosses {afb.Name} runway near along={along}m.");
+            }
+        }
     }
 
     [Fact]

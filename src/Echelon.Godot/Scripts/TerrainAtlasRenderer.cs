@@ -24,6 +24,7 @@ public sealed partial class TerrainAtlasRenderer : Node3D
     private readonly List<MeshInstance3D> _tacticalOnly = new();
     private MeshInstance3D _atlasRiver = null!;
     private MeshInstance3D _atlasBorder = null!;
+    private MeshInstance3D _airfieldRunways = null!;
 
     public TerrainAtlasRenderer(TheaterMap map, MapMaterials materials)
     {
@@ -55,6 +56,7 @@ public sealed partial class TerrainAtlasRenderer : Node3D
         foreach (var mesh in _tacticalOnly) mesh.Visible = !atlas;
         _atlasRiver.Visible = zoom.ActiveLevel <= ZoomLevel.B;
         _atlasBorder.Visible = zoom.ActiveLevel <= ZoomLevel.D;
+        _airfieldRunways.Visible = zoom.ActiveLevel >= ZoomLevel.C;
     }
 
     private void BuildTerrainTiles()
@@ -124,6 +126,9 @@ public sealed partial class TerrainAtlasRenderer : Node3D
         banks.SetInstanceShaderParameter("tile_origin", Vector2.Zero);
         banks.SetInstanceShaderParameter("mesh_relief", 1f);
         _tacticalOnly.Add(banks);
+
+        var runwayMat = new StandardMaterial3D { VertexColorUseAsAlbedo = true, VertexColorIsSrgb = true, Roughness = 0.88f };
+        _airfieldRunways = AddMesh("AirfieldRunways", RibbonMeshBuilder.BuildAirfieldRunways(_map), runwayMat);
     }
 
     private void BuildAtlasLines()

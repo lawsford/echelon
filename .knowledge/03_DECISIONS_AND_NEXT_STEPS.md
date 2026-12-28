@@ -9,10 +9,9 @@
 | 2026-12-28 | **Game & Repo Name** | **Echelon** (`echelon`) | Mirrors military command tiers (Division→Squad) and Levels A–E zoom hierarchy. |
 | 2026-12-28 | **Development Model** | **100% AI-Agent-Only** (code + assets) | Owner will not read or write code; every workflow must be CLI-driven, statically checked, and self-verifying. |
 | 2026-12-28 | **Perspective & Camera** | **Orthographic 3D** (locked isometric angle, no rotation in Build 1) | Eliminates 2D Y-sorting bugs, gives terrain elevation + independent turret rotation + crisp isometric readability. |
-| 2026-12-28 | **Game Engine** | **Godot 4 (.NET / C# 8) — Code-First** | Fastest agent compile/test loop (`Echelon.Core` pure C# + `Echelon.Godot` thin renderer), plain-text repo, native glTF 2.0 (`.glb`), MIT license, easy automated screenshot QA. |
+| 2026-12-28 | **Game Engine** | **Godot 4.8 (.NET 10 / C#) — Code-First** | Fastest agent compile/test loop (`Echelon.Core` pure C# + `Echelon.Godot` thin renderer), plain-text repo, native glTF 2.0 (`.glb`), MIT license, easy automated screenshot QA. |
 | 2026-12-28 | **Asset Methodology** | **Portable Blender 4.5 LTS CLI (`bpy`) + Automated QA** | Installed portably at `%LOCALAPPDATA%\Programs\Blender` (zero UAC). See [`04_AI_ASSET_PIPELINE.md`](./04_AI_ASSET_PIPELINE.md). |
 | 2026-12-28 | **Asset Binary Storage** | **Source-Only in Git + Tagged Local Cache (Future 5 TB Google Drive Sync)** | `assets/generated/` tagged `[REBUILDABLE]` (never backed up); `assets/external_sync/` tagged `[EXTERNAL-SYNC-REQUIRED]` with tracked `SYNC_REQUIRED.md` + `manifest.json` targeting owner's 5 TB Google Drive vault. |
-
 | 2026-12-28 | **Renderer & Town Visuals** | **Godot 4.8 `Forward+` (Vulkan) + Fixed 9 Reference Buildings** | Directional shadows (Levels D–E), SSAO, ACES tonemapping, Sky reflections; towns parameterized by 9 Central European PBR `.glb` archetypes (`BuildingArchetype` 0..8) with `BuildingDamageState` (`Intact`/`Damaged`/`Ruined`/`Rubble`) future-proofed for shelling/bombing. Level E combat animations temporarily frozen during visual passes. |
 
 ---
@@ -38,7 +37,8 @@
 - [x] **M5 — Start Menu, Procedural Audio & Standalone Windows `.exe`**: Added Start Menu (`Play`, `Settings`, `Exit`), Settings (`Master`/`Music`/`SFX` volume + Windowed resolution persisted to `user://settings.cfg`), 7 deterministic Python/NumPy DSP audio tracks (`menu_theme`, `battle_ambience`, UI, zoom, tank fire, explosion), Godot 4.8 Mono export templates, and verified standalone `builds/windows/Echelon.exe` (default Windowed 1280×720)
 - [x] **M6 — Visual Pass 1 & 2 (9 Central European Reference Buildings)**: Switched to `Forward+` (Vulkan shadows, SSAO, ACES, ProceduralSky), generated 12 procedural PBR texture sets (`tools/assets/textures/gen_building_textures.py`), built all 9 reference building `.glb` archetypes (`tools/assets/buildings/gen_buildings_9.py`), updated `Echelon.Core` to non-overlapping 28 m urban block plots with `BuildingDamageState` ready for future shelling, froze Level E combat animations, and exported updated `builds/windows/Echelon.exe`
 
-- [x] **M7 — Visual Pass 3 (Terrain, Water, Roads, Building Clarity)**: Poor map visuals were implementation gaps, not a Godot limit. See "Ground & Water Rendering" in [`05_MAP_AND_OOB_SCHEMA.md`](./05_MAP_AND_OOB_SCHEMA.md). Known gaps: chunk generation runs on the main thread (90–600 ms measured for a full view of 25–110 chunks, so expect hitches on big jumps), military structures are still plain boxes, and airbases have no runway.
+- [x] **M7 — Visual Pass 3 (Terrain, Water, Roads, Building Clarity)**: Poor map visuals were implementation gaps, not a Godot limit. See "Ground & Water Rendering" in [`05_MAP_AND_OOB_SCHEMA.md`](./05_MAP_AND_OOB_SCHEMA.md). Known gaps: chunk generation runs on the main thread (90–600 ms measured for a full view of 25–110 chunks, so expect hitches on big jumps), military structures are still plain boxes.
+- [x] **M7b — Low-Hanging Polish Pass**: Cleared trenches & bunkers off highways and urban streets (+ unit test), fixed core-block snapping so each settlement spawns at most 1 Civic Town Hall & 1 Gothic Church (+ unit test), added draped concrete runways/taxiways/markings to both airbases (Levels C–E), cleared Level A/B HUD & label overlaps, and fixed `.knowledge` decision table formatting.
 
 ---
 

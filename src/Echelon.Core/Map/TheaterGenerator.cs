@@ -149,20 +149,20 @@ public static class TheaterGenerator
                 new(20_600, 10_700),
                 new(24_800, 11_400)
             }),
-            // Valdoria North-South Spine
+            // Valdoria North-South Spine (passes along the west side of Alderburg Airbase, clear of the runway)
             new("hwy_v1", "Valdoria Spine V-1", true, 14.0, new WorldPos2D[]
             {
                 new(11_600, 4_600),
-                new(8_900, 6_200),
+                new(8_320, 6_050),
                 new(7_200, 8_400),
                 new(10_800, 14_200)
             }),
-            // Korsenia North-South Spine
+            // Korsenia North-South Spine (passes along the east side of Krasnovik Airbase, clear of the runway)
             new("hwy_k1", "Korsenia Spine K-1", true, 14.0, new WorldPos2D[]
             {
                 new(21_200, 5_600),
                 new(24_800, 11_400),
-                new(23_100, 13_800),
+                new(23_700, 13_950),
                 new(20_400, 15_200)
             }),
             // Northern Crossing
@@ -381,6 +381,10 @@ public static class TheaterGenerator
                 var pos = new WorldPos2D(px, pz);
                 if (pos.DistanceTo(nearestInstall.Position) > nearestInstall.RadiusMeters)
                     continue;
+                if (map.DistanceToNearestRoadEdge(pos) < 22.0)
+                    continue;
+                if (nearestInstall.Kind == InstallationKind.Airfield && IsNearAirfieldRunway(nearestInstall, pos, 52.0))
+                    continue; // Keep hangars cleanly off the runway & taxiway strip
 
                 var kind = nearestInstall.Kind == InstallationKind.Airfield
                     ? BuildingKind.Hangar
@@ -392,19 +396,19 @@ public static class TheaterGenerator
                     kind == BuildingKind.Hangar ? 32.0f : 18.0f,
                     kind == BuildingKind.Hangar ? 22.0f : 14.0f,
                     kind == BuildingKind.Hangar ? 11.0f : 7.5f,
-                    0.0f, kind, traits, nearestInstall.Owner));
+                    (float)nearestInstall.OrientationRadians, kind, traits, nearestInstall.Owner));
             }
         }
 
         // 4. Contested Border Line-of-Contact Trench Networks (Visible at Level E!)
-        // Runs on BOTH banks of the Vorn River valley between 140m and 420m from the border!
+        // Runs on BOTH banks of the Vorn River valley between 140m and 420m from the border, staying clear of highways & streets.
         if (distToRiver >= 100.0 && distToRiver <= 600.0 &&
             chunkCenter.Z > 3_500.0 && chunkCenter.Z < 16_500.0)
         {
             var owner = chunkCenter.X < borderXAtChunk ? FactionId.Valdoria : FactionId.Korsenia;
             double sign = owner == FactionId.Valdoria ? -1.0 : 1.0;
 
-            // Two staggered defensive trench belts (forward line at ~170m, fallback at ~340m)
+            // Two staggered defensive trench belts (forward line at ~175m, fallback at ~340m)
             double[] offsets = { 175.0, 340.0 };
             foreach (double beltOffset in offsets)
             {
@@ -422,19 +426,26 @@ public static class TheaterGenerator
                     double nextZ = chunkBounds.MinZ + s * stepZ - 4.0;
                     double zig = (s % 2 == 0 ? 1.0 : -1.0) * 10.0 + rng.NextRange(-4.0, 4.0);
                     double nextX = Math.Clamp(lineX + zig, chunkBounds.MinX + 6.0, chunkBounds.MaxX - 6.0);
-                    trenches.Add(new TrenchSegment(++nextId, new(prevX, prevZ), new(nextX, nextZ), 3.2f, owner));
+                    var segStart = new WorldPos2D(prevX, prevZ);
+                    var segEnd = new WorldPos2D(nextX, nextZ);
+                    if (IsTrenchSegmentClear(map, segStart, segEnd))
+                        trenches.Add(new TrenchSegment(++nextId, segStart, segEnd, 3.2f, owner));
                     prevX = nextX;
                     prevZ = nextZ;
                 }
 
-                // Add a fortified concrete watch bunker near trench line (FOB + Sniper Nest)
+                // Add a fortified concrete watch bunker near trench line (clear of roads, river & urban streets)
                 double bZ = chunkBounds.MinZ + rng.NextRange(40.0, TheaterMap.ChunkSizeMeters - 40.0);
                 double bX = Math.Clamp(lineX + sign * 24.0, chunkBounds.MinX + 14.0, chunkBounds.MaxX - 14.0);
-                buildings.Add(new BuildingInstance(
-                    ++nextId, new(bX, bZ), 11.0f, 11.0f, 6.5f, 0.0f,
-                    BuildingKind.MilitaryBunker,
-                    BuildingTacticalTrait.ForwardBase | BuildingTacticalTrait.SniperNest,
-                    owner));
+                var bunkerPos = new WorldPos2D(bX, bZ);
+                if (IsTrenchPointClear(map, bunkerPos, 24.0) && map.GetUrbanDensity(bunkerPos) <= 0.05)
+                {
+                    buildings.Add(new BuildingInstance(
+                        ++nextId, bunkerPos, 11.0f, 11.0f, 6.5f, 0.0f,
+                        BuildingKind.MilitaryBunker,
+                        BuildingTacticalTrait.ForwardBase | BuildingTacticalTrait.SniperNest,
+                        owner));
+                }
             }
         }
 
@@ -467,13 +478,54 @@ public static class TheaterGenerator
         return new ChunkData(coord, chunkBounds, buildings, trenches, localRoads, trees);
     }
 
+    private static bool IsNearAirfieldRunway(MilitaryInstallation airfield, WorldPos2D pos, double halfClearanceMeters)
+    {
+        double dx = pos.X - airfield.Position.X;
+        double dz = pos.Z - airfield.Position.Z;
+        double cos = Math.Cos(-airfield.OrientationRadians);
+        double sin = Math.Sin(-airfield.OrientationRadians);
+        double along = dx * cos - dz * sin;
+        double across = dx * sin + dz * cos;
+        return Math.Abs(along) <= 490.0 && Math.Abs(across) <= halfClearanceMeters;
+    }
+
+    private static bool IsTrenchPointClear(TheaterMap map, WorldPos2D p, double roadMargin)
+    {
+        if (Math.Abs(map.GetRiverSignedDistance(p)) < TheaterMap.RiverHalfWidthMeters + 35.0)
+            return false;
+        if (map.DistanceToNearestRoadEdge(p) < roadMargin)
+            return false;
+        // Never dig trenches directly across paved urban street grids
+        if (map.GetUrbanDensity(p) > 0.25)
+        {
+            double mx = Math.Abs(((p.X + CityBlockMeters * 0.5) % CityBlockMeters + CityBlockMeters) % CityBlockMeters - CityBlockMeters * 0.5);
+            double mz = Math.Abs(((p.Z + CityBlockMeters * 0.5) % CityBlockMeters + CityBlockMeters) % CityBlockMeters - CityBlockMeters * 0.5);
+            if (Math.Min(mx, mz) < CityStreetWidthMeters * 0.5 + 5.0)
+                return false;
+        }
+        return true;
+    }
+
+    private static bool IsTrenchSegmentClear(TheaterMap map, WorldPos2D start, WorldPos2D end)
+    {
+        for (int i = 0; i <= 4; i++)
+        {
+            var sample = WorldPos2D.Lerp(start, end, i * 0.25);
+            if (!IsTrenchPointClear(map, sample, 22.0))
+                return false;
+        }
+        return true;
+    }
+
     private static (BuildingArchetype Arch, BuildingKind Kind, float W, float D, float H, BuildingTacticalTrait Traits)
         PickReferenceBuilding(ref DeterministicRng rng, double normDist, int pxIdx, int pzIdx,
                               double blockX, double blockZ, WorldPos2D settlementCenter)
     {
-        // Rare iconic civic landmarks right near the town center
-        bool isCoreBlock = Math.Abs(blockX + 32.0 - settlementCenter.X) < 55.0
-                        && Math.Abs(blockZ + 32.0 - settlementCenter.Z) < 55.0;
+        // Exactly ONE unique civic core block per settlement -> at most 1 Civic Town Hall & 1 Gothic Church per town
+        double coreBlockX = Math.Floor(settlementCenter.X / CityBlockMeters) * CityBlockMeters;
+        double coreBlockZ = Math.Floor(settlementCenter.Z / CityBlockMeters) * CityBlockMeters;
+        bool isCoreBlock = Math.Abs(blockX - coreBlockX) < 1.0 && Math.Abs(blockZ - coreBlockZ) < 1.0;
+
         if (isCoreBlock && pxIdx == 0 && pzIdx == 0)
             return (BuildingArchetype.CivicTownHall, BuildingKind.HighRise, 26f, 18f, 21f,
                 BuildingTacticalTrait.ForwardBase | BuildingTacticalTrait.SniperNest);
@@ -484,7 +536,7 @@ public static class TheaterGenerator
         double roll = rng.NextDouble();
         if (normDist < 0.48)
         {
-            // Urban downtown mix: Haussmann corner blocks, 2020s glass offices, solar apartments, civic/retail
+            // Urban downtown mix: Haussmann corner blocks, 2020s glass offices, solar apartments, retail
             if (roll < 0.22) return (BuildingArchetype.CornerMansardL, BuildingKind.Residential, 22f, 22f, 18f, BuildingTacticalTrait.SniperNest);
             if (roll < 0.42) return (BuildingArchetype.CornerLimestoneBlock, BuildingKind.Residential, 22f, 22f, 20f, BuildingTacticalTrait.SniperNest);
             if (roll < 0.60) return (BuildingArchetype.ModernGlassOffice, BuildingKind.HighRise, 22f, 22f, 24f, BuildingTacticalTrait.SniperNest | BuildingTacticalTrait.ForwardBase);
@@ -494,13 +546,13 @@ public static class TheaterGenerator
         }
         else
         {
-            // Outer town/suburban mix: brick rowhouses, concrete panel blocks, supermarkets, solar apartments
-            if (roll < 0.26) return (BuildingArchetype.BrickRowhousePair, BuildingKind.Residential, 24f, 14f, 16f, BuildingTacticalTrait.None);
-            if (roll < 0.50) return (BuildingArchetype.PrecastPanelBlock, BuildingKind.Residential, 20f, 16f, 20f, BuildingTacticalTrait.SniperNest);
-            if (roll < 0.68) return (BuildingArchetype.SolarModernApartment, BuildingKind.Residential, 24f, 18f, 19f, BuildingTacticalTrait.None);
-            if (roll < 0.84) return (BuildingArchetype.RetailSupermarket, BuildingKind.Warehouse, 26f, 20f, 7.5f, BuildingTacticalTrait.AmmoDepot);
+            // Outer town/suburban mix: brick rowhouses, concrete panel blocks, supermarkets, solar apartments, corner blocks
+            if (roll < 0.27) return (BuildingArchetype.BrickRowhousePair, BuildingKind.Residential, 24f, 14f, 16f, BuildingTacticalTrait.None);
+            if (roll < 0.51) return (BuildingArchetype.PrecastPanelBlock, BuildingKind.Residential, 20f, 16f, 20f, BuildingTacticalTrait.SniperNest);
+            if (roll < 0.70) return (BuildingArchetype.SolarModernApartment, BuildingKind.Residential, 24f, 18f, 19f, BuildingTacticalTrait.None);
+            if (roll < 0.85) return (BuildingArchetype.RetailSupermarket, BuildingKind.Warehouse, 26f, 20f, 7.5f, BuildingTacticalTrait.AmmoDepot);
             if (roll < 0.93) return (BuildingArchetype.CornerMansardL, BuildingKind.Residential, 22f, 22f, 18f, BuildingTacticalTrait.None);
-            return (BuildingArchetype.GothicChurch, BuildingKind.HighRise, 26f, 16f, 27f, BuildingTacticalTrait.SniperNest);
+            return (BuildingArchetype.CornerLimestoneBlock, BuildingKind.Residential, 22f, 22f, 20f, BuildingTacticalTrait.SniperNest);
         }
     }
 }
