@@ -98,13 +98,42 @@ def validate_external_manifest(manifest_path: str) -> list:
     return errors
 
 
+def validate_buildings(bldg_dir: str) -> list:
+    errors = []
+    if not os.path.isdir(bldg_dir):
+        return [f"Missing generated buildings directory: {bldg_dir}"]
+    glbs = sorted(f for f in os.listdir(bldg_dir) if f.lower().endswith(".glb"))
+    if len(glbs) < 9:
+        return [f"Expected 9 reference building .glb files in {bldg_dir}, found {len(glbs)}"]
+    for fname in glbs:
+        full_path = os.path.join(bldg_dir, fname)
+        size_kb = os.path.getsize(full_path) / 1024.0
+        try:
+            gltf = parse_glb_json(full_path)
+        except Exception as exc:
+            errors.append(f"{fname}: invalid GLB ({exc})")
+            continue
+        tris = count_glb_triangles(gltf)
+        mesh_count = len(gltf.get("meshes", []))
+        if size_kb > 6144.0:
+            errors.append(f"{fname}: size {size_kb:.1f} KB exceeds 6 MB embedded-PBR budget")
+        if tris <= 0 or tris > 6000:
+            errors.append(f"{fname}: triangle count {tris} outside [1..6000] building budget")
+        if mesh_count != 1:
+            errors.append(f"{fname}: expected 1 joined multi-surface mesh for MultiMesh instancing, got {mesh_count}")
+        print(f"[ASSET-QA] PASS {fname} | {size_kb:.1f} KB | {tris} tris | surfaces={len(gltf['meshes'][0]['primitives'])}")
+    return errors
+
+
 def main():
     repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
     models_dir = os.path.join(repo_root, "assets", "generated", "models")
+    bldg_dir = os.path.join(repo_root, "src", "Echelon.Godot", "Assets", "Buildings")
     manifest_path = os.path.join(repo_root, "assets", "external_sync", "manifest.json")
 
     errors = []
     errors.extend(validate_models(models_dir))
+    errors.extend(validate_buildings(bldg_dir))
     errors.extend(validate_external_manifest(manifest_path))
 
     if errors:

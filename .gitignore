@@ -3,9 +3,13 @@
 *.translation
 builds/
 
-# [REBUILDABLE] Generated POC audio synced into Godot client for export
+# [REBUILDABLE] Generated POC audio & 9-building glTF meshes synced into Godot client for export
 src/Echelon.Godot/Assets/Audio/*.wav
 src/Echelon.Godot/Assets/Audio/*.wav.import
+src/Echelon.Godot/Assets/Buildings/*.glb
+src/Echelon.Godot/Assets/Buildings/*.glb.import
+src/Echelon.Godot/Assets/Buildings/*.png
+src/Echelon.Godot/Assets/Buildings/*.png.import
 
 # .NET / C#
 bin/

@@ -21,6 +21,8 @@ public sealed class TheaterSimulation
 
     private DeterministicRng _rng;
     public double SimTimeSeconds { get; private set; }
+    /// <summary>When true, freezes Level D/E unit movement, firing, projectiles, and explosions.</summary>
+    public bool FreezeLevelEAnimations { get; set; }
 
     public IReadOnlyList<DivisionNode> Divisions => _divisions;
     public IReadOnlyList<BrigadeNode> Brigades => _brigades;
@@ -187,8 +189,8 @@ public sealed class TheaterSimulation
         double dt = Math.Clamp(dtSeconds, 0.0, 0.1);
         SimTimeSeconds += dt;
 
-        // Levels A, B, C have NO animations per vision spec
-        if (activeZoom < ZoomLevel.D)
+        // Levels A, B, C have NO animations per vision spec (or animations explicitly frozen for visual pass)
+        if (activeZoom < ZoomLevel.D || FreezeLevelEAnimations)
         {
             _projectiles.Clear();
             _explosions.Clear();

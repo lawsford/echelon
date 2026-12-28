@@ -239,24 +239,25 @@ public static class TheaterGenerator
         bool insideInstall = nearestInstall != null && nearestInstallDist < nearestInstall.RadiusMeters + 120.0;
         ulong nextId = (chunkSeed & 0xFFFF_FFFF_0000_0000UL);
 
-        // 2. Urban Street Grid & Individual Buildings (with Sniper Nest / Ammo Depot / FOB traits!)
+        // 2. European Urban Street Grid & Parameterized 9-Building Reference Blocks
         if (insideUrban && nearestSettlement != null)
         {
-            // Local street cross-grid every 64m inside urban chunks
+            // Clean 64m city blocks separated by 8m asphalt streets; each block holds a 2x2 grid of 28m plots
             const double blockStep = 64.0;
             for (int gx = 0; gx < 4; gx++)
             {
                 double sx = chunkBounds.MinX + gx * blockStep;
                 if (Math.Abs(sx - map.GetBorderX(chunkCenter.Z)) > 75.0)
-                    localRoads.Add(new LocalRoadSegment(new(sx, chunkBounds.MinZ), new(sx, chunkBounds.MaxZ), 7.0f));
+                    localRoads.Add(new LocalRoadSegment(new(sx, chunkBounds.MinZ), new(sx, chunkBounds.MaxZ), 9.0f));
             }
             for (int gz = 0; gz < 4; gz++)
             {
                 double sz = chunkBounds.MinZ + gz * blockStep;
-                localRoads.Add(new LocalRoadSegment(new(chunkBounds.MinX, sz), new(chunkBounds.MaxX, sz), 7.0f));
+                localRoads.Add(new LocalRoadSegment(new(chunkBounds.MinX, sz), new(chunkBounds.MaxX, sz), 9.0f));
             }
 
-            // Place buildings inside each 64m city block (avoiding river channel)
+            // Place 1 reference building cleanly per 28m plot (2x2 plots per 64m city block -> zero overlap!)
+            double[] plotOffsets = { 18.0, 46.0 };
             for (int bx = 0; bx < 4; bx++)
             {
                 for (int bz = 0; bz < 4; bz++)
@@ -264,68 +265,41 @@ public static class TheaterGenerator
                     double blockOriginX = chunkBounds.MinX + bx * blockStep;
                     double blockOriginZ = chunkBounds.MinZ + bz * blockStep;
 
-                    // 2 to 4 buildings per urban block depending on distance to city core
-                    double normDist = nearestSettlementDist / Math.Max(200.0, nearestSettlement.RadiusMeters);
-                    int count = normDist < 0.5 ? 3 : 2;
-                    for (int k = 0; k < count; k++)
+                    for (int pxIdx = 0; pxIdx < 2; pxIdx++)
                     {
-                        double px = blockOriginX + 12.0 + rng.NextRange(0.0, blockStep - 24.0);
-                        double pz = blockOriginZ + 12.0 + rng.NextRange(0.0, blockStep - 24.0);
-                        var pos = new WorldPos2D(px, pz);
-
-                        if (pos.DistanceTo(nearestSettlement.Center) > nearestSettlement.RadiusMeters)
-                            continue;
-                        double distToBorder = Math.Abs(pos.X - map.GetBorderX(pos.Z));
-                        if (distToBorder < 85.0)
-                            continue; // Don't place buildings inside river
-                        if (Math.Abs(distToBorder - 175.0) < 26.0 || Math.Abs(distToBorder - 340.0) < 26.0)
-                            continue; // Keep defensive trench belts clear of buildings
-
-                        // Pick building type & tactical traits
-                        double roll = rng.NextDouble();
-                        BuildingKind kind;
-                        float w, d, h;
-                        BuildingTacticalTrait traits = BuildingTacticalTrait.None;
-
-                        if (normDist < 0.45 && roll < 0.24)
+                        for (int pzIdx = 0; pzIdx < 2; pzIdx++)
                         {
-                            kind = BuildingKind.HighRise;
-                            w = (float)rng.NextRange(14.0, 22.0);
-                            d = (float)rng.NextRange(14.0, 22.0);
-                            h = (float)rng.NextRange(18.0, 32.0);
-                            traits |= BuildingTacticalTrait.SniperNest; // Tall overlook -> strong sniper viability
-                        }
-                        else if (roll < 0.44)
-                        {
-                            kind = BuildingKind.Warehouse;
-                            w = (float)rng.NextRange(18.0, 28.0);
-                            d = (float)rng.NextRange(12.0, 18.0);
-                            h = (float)rng.NextRange(7.0, 10.5);
-                            traits |= BuildingTacticalTrait.AmmoDepot; // Large enclosed volume -> ammo depot viability
-                        }
-                        else if (roll < 0.56)
-                        {
-                            kind = BuildingKind.Industrial;
-                            w = (float)rng.NextRange(16.0, 26.0);
-                            d = (float)rng.NextRange(14.0, 22.0);
-                            h = (float)rng.NextRange(9.0, 14.0);
-                            traits |= BuildingTacticalTrait.ForwardBase; // Reinforced compound -> FOB viability
-                            if (rng.NextDouble() < 0.35) traits |= BuildingTacticalTrait.AmmoDepot;
-                        }
-                        else
-                        {
-                            kind = BuildingKind.Residential;
-                            w = (float)rng.NextRange(9.0, 15.0);
-                            d = (float)rng.NextRange(8.0, 13.0);
-                            h = (float)rng.NextRange(6.0, 11.5);
-                            if (h > 9.5f && Math.Abs(pos.X - map.GetBorderX(pos.Z)) < 750.0)
-                                traits |= BuildingTacticalTrait.SniperNest;
-                        }
+                            double px = blockOriginX + plotOffsets[pxIdx];
+                            double pz = blockOriginZ + plotOffsets[pzIdx];
+                            var pos = new WorldPos2D(px, pz);
 
-                        buildings.Add(new BuildingInstance(
-                            ++nextId, pos, w, d, h,
-                            0.0f, // Aligned cleanly to orthogonal urban grid for sharp isometric readability
-                            kind, traits, nearestSettlement.Owner));
+                            double distToCenter = pos.DistanceTo(nearestSettlement.Center);
+                            if (distToCenter > nearestSettlement.RadiusMeters)
+                                continue;
+
+                            double distToBorder = Math.Abs(pos.X - map.GetBorderX(pos.Z));
+                            if (distToBorder < 90.0)
+                                continue; // Clear of Vorn River channel
+                            if (Math.Abs(distToBorder - 175.0) < 28.0 || Math.Abs(distToBorder - 340.0) < 28.0)
+                                continue; // Keep defensive trench belts clear
+
+                            // Leave occasional urban pocket plazas (~12%) for breathing room
+                            if (rng.NextDouble() < 0.12)
+                                continue;
+
+                            double normDist = distToCenter / Math.Max(200.0, nearestSettlement.RadiusMeters);
+                            var (archetype, kind, w, d, h, traits) = PickReferenceBuilding(
+                                ref rng, normDist, pxIdx, pzIdx,
+                                chunkBounds.MinX + bx * blockStep, chunkBounds.MinZ + bz * blockStep,
+                                nearestSettlement.Center);
+
+                            // Snap cleanly to 90-degree street-aligned orientations
+                            float rotRad = rng.NextInt(0, 4) * (MathF.PI * 0.5f);
+
+                            buildings.Add(new BuildingInstance(
+                                ++nextId, pos, w, d, h, rotRad, kind, traits, nearestSettlement.Owner,
+                                archetype, BuildingDamageState.Intact));
+                        }
                     }
                 }
             }
@@ -414,5 +388,42 @@ public static class TheaterGenerator
         }
 
         return new ChunkData(coord, chunkBounds, buildings, trenches, localRoads, trees);
+    }
+
+    private static (BuildingArchetype Arch, BuildingKind Kind, float W, float D, float H, BuildingTacticalTrait Traits)
+        PickReferenceBuilding(ref DeterministicRng rng, double normDist, int pxIdx, int pzIdx,
+                              double blockX, double blockZ, WorldPos2D settlementCenter)
+    {
+        // Rare iconic civic landmarks right near the town center
+        bool isCoreBlock = Math.Abs(blockX + 32.0 - settlementCenter.X) < 55.0
+                        && Math.Abs(blockZ + 32.0 - settlementCenter.Z) < 55.0;
+        if (isCoreBlock && pxIdx == 0 && pzIdx == 0)
+            return (BuildingArchetype.CivicTownHall, BuildingKind.HighRise, 26f, 18f, 21f,
+                BuildingTacticalTrait.ForwardBase | BuildingTacticalTrait.SniperNest);
+        if (isCoreBlock && pxIdx == 1 && pzIdx == 1)
+            return (BuildingArchetype.GothicChurch, BuildingKind.HighRise, 26f, 16f, 27f,
+                BuildingTacticalTrait.SniperNest);
+
+        double roll = rng.NextDouble();
+        if (normDist < 0.48)
+        {
+            // Urban downtown mix: Haussmann corner blocks, 2020s glass offices, solar apartments, civic/retail
+            if (roll < 0.22) return (BuildingArchetype.CornerMansardL, BuildingKind.Residential, 22f, 22f, 18f, BuildingTacticalTrait.SniperNest);
+            if (roll < 0.42) return (BuildingArchetype.CornerLimestoneBlock, BuildingKind.Residential, 22f, 22f, 20f, BuildingTacticalTrait.SniperNest);
+            if (roll < 0.60) return (BuildingArchetype.ModernGlassOffice, BuildingKind.HighRise, 22f, 22f, 24f, BuildingTacticalTrait.SniperNest | BuildingTacticalTrait.ForwardBase);
+            if (roll < 0.78) return (BuildingArchetype.SolarModernApartment, BuildingKind.Residential, 24f, 18f, 19f, BuildingTacticalTrait.ForwardBase);
+            if (roll < 0.90) return (BuildingArchetype.BrickRowhousePair, BuildingKind.Residential, 24f, 14f, 16f, BuildingTacticalTrait.None);
+            return (BuildingArchetype.RetailSupermarket, BuildingKind.Warehouse, 26f, 20f, 7.5f, BuildingTacticalTrait.AmmoDepot | BuildingTacticalTrait.ForwardBase);
+        }
+        else
+        {
+            // Outer town/suburban mix: brick rowhouses, concrete panel blocks, supermarkets, solar apartments
+            if (roll < 0.26) return (BuildingArchetype.BrickRowhousePair, BuildingKind.Residential, 24f, 14f, 16f, BuildingTacticalTrait.None);
+            if (roll < 0.50) return (BuildingArchetype.PrecastPanelBlock, BuildingKind.Residential, 20f, 16f, 20f, BuildingTacticalTrait.SniperNest);
+            if (roll < 0.68) return (BuildingArchetype.SolarModernApartment, BuildingKind.Residential, 24f, 18f, 19f, BuildingTacticalTrait.None);
+            if (roll < 0.84) return (BuildingArchetype.RetailSupermarket, BuildingKind.Warehouse, 26f, 20f, 7.5f, BuildingTacticalTrait.AmmoDepot);
+            if (roll < 0.93) return (BuildingArchetype.CornerMansardL, BuildingKind.Residential, 22f, 22f, 18f, BuildingTacticalTrait.None);
+            return (BuildingArchetype.GothicChurch, BuildingKind.HighRise, 26f, 16f, 27f, BuildingTacticalTrait.SniperNest);
+        }
     }
 }

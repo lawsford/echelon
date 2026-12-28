@@ -234,8 +234,10 @@ public sealed partial class TacticalOverlayHud : Control
         DrawRect(panel, new Color(0.32f, 0.55f, 0.78f, 0.85f), false, 1.5f);
 
         var level = _zoom.ActiveLevel;
-        string animMode = level < ZoomLevel.D ? "NONE (Strategic Atlas)"
-            : (level == ZoomLevel.D ? "LIMITED (Columns & Clusters)" : "FULL COMBAT (Units, Projectiles, Destruction)");
+        string animMode = _sim.FreezeLevelEAnimations && level >= ZoomLevel.D
+            ? "FROZEN (Buildings Visual Pass)"
+            : (level < ZoomLevel.D ? "NONE (Strategic Atlas)"
+                : (level == ZoomLevel.D ? "LIMITED (Columns & Clusters)" : "FULL COMBAT (Units, Projectiles, Destruction)"));
 
         string tierDesc = level switch
         {

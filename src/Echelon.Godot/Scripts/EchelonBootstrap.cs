@@ -24,6 +24,7 @@ public partial class EchelonBootstrap : Node3D
     private AudioManager _audio = null!;
 
     private Camera3D _camera = null!;
+    private DirectionalLight3D _sun = null!;
     private TerrainAtlasRenderer _terrain = null!;
     private MicroChunkRenderer _microChunks = null!;
     private OobAndCombatRenderer _combat = null!;
@@ -61,7 +62,7 @@ public partial class EchelonBootstrap : Node3D
 
         _map = TheaterGenerator.CreateDefaultTheater();
         _streamer = new ChunkStreamer(_map);
-        _sim = new TheaterSimulation(_map);
+        _sim = new TheaterSimulation(_map) { FreezeLevelEAnimations = true }; // Level E combat anims frozen for buildings visual pass
         _zoom = new ZoomController(_map.Bounds.Center.Offset(0, -1_200), 39_500.0, _map.Bounds);
 
         SetupEnvironmentAndLighting();
@@ -130,25 +131,47 @@ public partial class EchelonBootstrap : Node3D
 
     private void SetupEnvironmentAndLighting()
     {
+        var skyMat = new ProceduralSkyMaterial
+        {
+            SkyTopColor = new Color(0.32f, 0.46f, 0.64f),
+            SkyHorizonColor = new Color(0.66f, 0.72f, 0.78f),
+            GroundBottomColor = new Color(0.18f, 0.20f, 0.22f),
+            GroundHorizonColor = new Color(0.45f, 0.48f, 0.50f)
+        };
+        var sky = new Sky { SkyMaterial = skyMat };
+
         var env = new Godot.Environment
         {
             BackgroundMode = Godot.Environment.BGMode.Color,
             BackgroundColor = new Color(0.08f, 0.11f, 0.15f),
-            AmbientLightSource = Godot.Environment.AmbientSource.Color,
-            AmbientLightColor = new Color(0.75f, 0.80f, 0.88f),
-            AmbientLightEnergy = 0.65f
+            Sky = sky,
+            AmbientLightSource = Godot.Environment.AmbientSource.Sky,
+            AmbientLightSkyContribution = 0.65f,
+            AmbientLightEnergy = 0.42f,
+            ReflectedLightSource = Godot.Environment.ReflectionSource.Sky,
+            TonemapMode = Godot.Environment.ToneMapper.Aces,
+            TonemapExposure = 0.76f,
+            SsaoEnabled = true,
+            SsaoRadius = 3.2f,
+            SsaoIntensity = 2.1f,
+            SsaoPower = 1.5f
         };
         AddChild(new WorldEnvironment { Name = "TacticalEnvironment", Environment = env });
 
-        var sun = new DirectionalLight3D
+        _sun = new DirectionalLight3D
         {
             Name = "TacticalSun",
-            LightEnergy = 1.15f,
-            LightColor = new Color(1.0f, 0.96f, 0.90f),
-            ShadowEnabled = false
+            LightEnergy = 1.25f,
+            LightColor = new Color(1.0f, 0.94f, 0.85f),
+            ShadowEnabled = false,
+            DirectionalShadowMode = DirectionalLight3D.ShadowMode.Parallel4Splits,
+            DirectionalShadowMaxDistance = 1_400f,
+            ShadowBias = 0.06f,
+            ShadowNormalBias = 1.35f,
+            ShadowBlur = 1.5f
         };
-        sun.RotationDegrees = new Vector3(-52f, 32f, 0f);
-        AddChild(sun);
+        _sun.RotationDegrees = new Vector3(-48f, 28f, 0f);
+        AddChild(_sun);
     }
 
     private void SetupOrthographicCamera()
@@ -187,8 +210,8 @@ public partial class EchelonBootstrap : Node3D
                 case Key.Key1: _zoom.SetView(_map.Bounds.Center.Offset(0, -1_200), 39_500.0); break;
                 case Key.Key2: _zoom.SetView(_map.PrimaryFlashpoint.Offset(0, -300), 10_500.0); break;
                 case Key.Key3: _zoom.SetView(_map.PrimaryFlashpoint, 3_600.0); break;
-                case Key.Key4: _zoom.SetView(_map.PrimaryFlashpoint, 1_050.0); break;
-                case Key.Key5: _zoom.SetView(_map.PrimaryFlashpoint.Offset(-20, 0), 395.0); break;
+                case Key.Key4: _zoom.SetView(_map.PrimaryFlashpoint.Offset(-420, -40), 760.0); break;
+                case Key.Key5: _zoom.SetView(_map.PrimaryFlashpoint.Offset(-500, -50), 210.0); break;
                 case Key.Space: _paused = !_paused; _audio.PlayUiClick(); break;
             }
         }
@@ -342,6 +365,7 @@ public partial class EchelonBootstrap : Node3D
         _camera.LookAt(new Vector3(0f, focusY, 0f), Vector3.Up);
 
         var visibleBounds = _zoom.ComputeVisibleBounds(aspect);
+        _sun.ShadowEnabled = _zoom.ActiveLevel >= ZoomLevel.D;
         _terrain.SyncOriginAndZoom(_zoom.FocusWorld, _zoom);
 
         bool chunksChanged = _streamer.Update(visibleBounds, _zoom.StreamMicroChunks);
@@ -392,14 +416,11 @@ public partial class EchelonBootstrap : Node3D
             case 4: // Level C
                 _zoom.SetView(_map.PrimaryFlashpoint, 3_600.0);
                 break;
-            case 5: // Level D
-                _zoom.SetView(_map.PrimaryFlashpoint, 1_050.0);
+            case 5: // Level D: Bruckenfeld European urban blocks + river crossing
+                _zoom.SetView(_map.PrimaryFlashpoint.Offset(-420, -40), 760.0);
                 break;
-            case 6: // Level E
-                _zoom.SetView(_map.PrimaryFlashpoint.Offset(-20, 0), 395.0);
-                var bounds = _zoom.ComputeVisibleBounds(16.0 / 9.0);
-                for (int i = 0; i < 95; i++)
-                    _sim.Tick(0.05, ZoomLevel.E, bounds);
+            case 6: // Level E: Close-up of Bruckenfeld town center showcasing all 9 PBR reference buildings + shadows + SSAO
+                _zoom.SetView(_map.PrimaryFlashpoint.Offset(-500, -50), 210.0);
                 break;
         }
         SyncCameraAndWorld(0.016);

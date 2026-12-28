@@ -32,6 +32,27 @@ public enum InstallationKind
     LogisticsDepot  // Visible from Level C
 }
 
+public enum BuildingArchetype
+{
+    CornerMansardL = 0,       // 01: L-shaped 4-story mansard corner block
+    GothicChurch = 1,         // 02: Historic stone Gothic church + spire
+    ModernGlassOffice = 2,    // 03: 2020s 6-story glass curtain-wall office
+    SolarModernApartment = 3, // 04: 2020s white/wood apartment + rooftop solar panels
+    BrickRowhousePair = 4,    // 05: Stepped pair of historic red-brick townhouses
+    PrecastPanelBlock = 5,    // 06: 6-story precast concrete apartment block
+    CivicTownHall = 6,        // 07: Neo-classical limestone civic hall + clock cupola
+    RetailSupermarket = 7,    // 08: Modern 1-story retail supermarket + parking apron
+    CornerLimestoneBlock = 8  // 09: L-shaped 5-story pale limestone corner block
+}
+
+public enum BuildingDamageState
+{
+    Intact = 0,
+    Damaged = 1,
+    Ruined = 2,
+    Rubble = 3
+}
+
 public enum BuildingKind
 {
     Residential,
@@ -108,7 +129,9 @@ public sealed record BuildingInstance(
     float RotationRadians,
     BuildingKind Kind,
     BuildingTacticalTrait TacticalTraits,
-    FactionId Owner);
+    FactionId Owner,
+    BuildingArchetype Archetype = BuildingArchetype.BrickRowhousePair,
+    BuildingDamageState DamageState = BuildingDamageState.Intact);
 
 public sealed record TrenchSegment(
     ulong Id,

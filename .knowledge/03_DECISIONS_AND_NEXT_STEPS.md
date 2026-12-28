@@ -13,6 +13,8 @@
 | 2026-12-28 | **Asset Methodology** | **Portable Blender 4.5 LTS CLI (`bpy`) + Automated QA** | Installed portably at `%LOCALAPPDATA%\Programs\Blender` (zero UAC). See [`04_AI_ASSET_PIPELINE.md`](./04_AI_ASSET_PIPELINE.md). |
 | 2026-12-28 | **Asset Binary Storage** | **Source-Only in Git + Tagged Local Cache (Future 5 TB Google Drive Sync)** | `assets/generated/` tagged `[REBUILDABLE]` (never backed up); `assets/external_sync/` tagged `[EXTERNAL-SYNC-REQUIRED]` with tracked `SYNC_REQUIRED.md` + `manifest.json` targeting owner's 5 TB Google Drive vault. |
 
+| 2026-12-28 | **Renderer & Town Visuals** | **Godot 4.8 `Forward+` (Vulkan) + Fixed 9 Reference Buildings** | Directional shadows (Levels D–E), SSAO, ACES tonemapping, Sky reflections; towns parameterized by 9 Central European PBR `.glb` archetypes (`BuildingArchetype` 0..8) with `BuildingDamageState` (`Intact`/`Damaged`/`Ruined`/`Rubble`) future-proofed for shelling/bombing. Level E combat animations temporarily frozen during visual passes. |
+
 ---
 
 ## Step 1: Repository & Infrastructure Status
@@ -34,6 +36,7 @@
 - [x] **M3 — Chunk Streaming & Micro-Detail (Levels D–E)**: Viewport-driven 256 m deterministic `ChunkStreamer` (0 chunks at A–C; streams roads, 500–900+ GPU-instanced buildings with `SniperNest`/`AmmoDepot`/`ForwardBase` traits, and zig-zag border trenches at D–E)
 - [x] **M4 — Hierarchical OOB & Stress Test**: 4,112 individual tactical units (4 Divisions → 12 Brigades → 36 Battalions → 72 Columns/Clusters) running 180 simulated combat ticks in ~40–52 ms; visually verified across all 5 levels (`level_A.png`..`level_E.png`) with 6/6 unit tests passing
 - [x] **M5 — Start Menu, Procedural Audio & Standalone Windows `.exe`**: Added Start Menu (`Play`, `Settings`, `Exit`), Settings (`Master`/`Music`/`SFX` volume + Windowed resolution persisted to `user://settings.cfg`), 7 deterministic Python/NumPy DSP audio tracks (`menu_theme`, `battle_ambience`, UI, zoom, tank fire, explosion), Godot 4.8 Mono export templates, and verified standalone `builds/windows/Echelon.exe` (default Windowed 1280×720)
+- [x] **M6 — Visual Pass 1 & 2 (9 Central European Reference Buildings)**: Switched to `Forward+` (Vulkan shadows, SSAO, ACES, ProceduralSky), generated 12 procedural PBR texture sets (`tools/assets/textures/gen_building_textures.py`), built all 9 reference building `.glb` archetypes (`tools/assets/buildings/gen_buildings_9.py`), updated `Echelon.Core` to non-overlapping 28 m urban block plots with `BuildingDamageState` ready for future shelling, froze Level E combat animations, and exported updated `builds/windows/Echelon.exe`
 
 ---
 

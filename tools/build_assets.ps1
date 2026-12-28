@@ -71,6 +71,33 @@ if ((-not $Force) -and ($Cache["gen_poc_audio.py"] -eq $AudioHash) -and ((Get-Ch
     $Cache["gen_poc_audio.py"] = $AudioHash
 }
 
+Write-Host "=== Building Procedural PBR Building Textures ==="
+$TexOut = Join-Path $RepoRoot "assets\generated\textures"
+$TexScript = Join-Path $RepoRoot "tools\assets\textures\gen_building_textures.py"
+$TexHash = (Get-FileHash $TexScript -Algorithm SHA256).Hash
+if ((-not $Force) -and ($Cache["gen_building_textures.py"] -eq $TexHash) -and ((Get-ChildItem $TexOut -Filter "*.png" -ErrorAction SilentlyContinue | Measure-Object).Count -ge 30)) {
+    Write-Host "[TEX-GEN] UP-TO-DATE (cached): gen_building_textures.py"
+} else {
+    New-Item -ItemType Directory -Force -Path $TexOut | Out-Null
+    & $BlenderPython $TexScript --out-dir $TexOut --size 512
+    if ($LASTEXITCODE -ne 0) { throw "Texture generator failed (exit $LASTEXITCODE)" }
+    $Cache["gen_building_textures.py"] = $TexHash
+}
+
+Write-Host "=== Building 9 Central European Reference Buildings (Blender CLI) ==="
+$BldgOut = Join-Path $RepoRoot "src\Echelon.Godot\Assets\Buildings"
+$BldgScript = Join-Path $RepoRoot "tools\assets\buildings\gen_buildings_9.py"
+$BldgHash = "$CommonHash::$TexHash::$((Get-FileHash $BldgScript -Algorithm SHA256).Hash)"
+if ((-not $Force) -and ($Cache["gen_buildings_9.py"] -eq $BldgHash) -and ((Get-ChildItem $BldgOut -Filter "bldg_*.glb" -ErrorAction SilentlyContinue | Measure-Object).Count -ge 9)) {
+    Write-Host "[BUILDING-GEN] UP-TO-DATE (cached): gen_buildings_9.py"
+} else {
+    New-Item -ItemType Directory -Force -Path $BldgOut | Out-Null
+    $SheetPng = Join-Path $PreviewDir "buildings_9_sheet.png"
+    & $BlenderExe --background --factory-startup --python $BldgScript -- --out-dir $BldgOut --tex-dir $TexOut --sheet-png $SheetPng
+    if ($LASTEXITCODE -ne 0) { throw "Building generator failed (exit $LASTEXITCODE)" }
+    $Cache["gen_buildings_9.py"] = $BldgHash
+}
+
 $Cache | ConvertTo-Json | Set-Content -Path $CachePath -Encoding UTF8
 
 Write-Host "=== Running Automated Asset QA Validator ==="
